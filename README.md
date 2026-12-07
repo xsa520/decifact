@@ -10,7 +10,9 @@ That doesn't mean their decisions can be reconciled.
 
 # Decifact
 
-Decifact verifies whether two independently governed decisions share a comparable reference — before anyone assumes they do.
+Decifact is a research reference implementation exploring whether two independently governed decisions share a valid comparison basis.
+
+The current Phase 1 implementation uses exact string matching of `policy_reference` as a limited proxy. It does not establish substantive equivalence between independently governed judgments.
 
 *(Cross-system decision equivalence based on invariant boundaries. Built on Guardian v0.2 — Decision Equivalence Specification.)*
 
