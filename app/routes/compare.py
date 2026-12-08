@@ -5,9 +5,10 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from canonical.boundary_reference import compute_boundary_context_hash
-from canonical.canonicalize import compute_canonical_hash
+from canonical.canonicalize import compute_canonical_hash_dcn2
 from canonical.invariants import SOVEREIGNTY_PRINCIPLE
 from canonical.schema import AuthorityContext
+from canonical.versions import DCN_2
 
 router = APIRouter()
 
@@ -140,10 +141,10 @@ class CompareResponse(BaseModel):
     )
     canonical_equivalent: Optional[bool] = Field(
         description=(
-            "Hash comparison of the two submitted decision objects. Values of "
-            "top-level decision keys whose names contain 'hash' or "
-            "'reference' are blanked before hashing, so differences there "
-            "are not detected. Diagnostic only. null when NOT_ADMITTED."
+            "Hash comparison of the two submitted decision objects under "
+            "the normalization named in normalization_version (DCN-2: every "
+            "field, top-level or nested, is hashed as submitted). "
+            "Diagnostic only. null when NOT_ADMITTED."
         )
     )
     governance_equivalent: Optional[bool] = Field(
@@ -157,6 +158,13 @@ class CompareResponse(BaseModel):
             "Diagnostics from the Phase 1 proxy check. "
             "no_shared_canonical_reference means the submitted policy_reference "
             "strings differ; it is not a finding of incomparability."
+        )
+    )
+    normalization_version: Optional[str] = Field(
+        description=(
+            "Normalization used for canonical_hash_a/_b and "
+            "canonical_equivalent. Always DCN-2 on admitted responses; "
+            "null when NOT_ADMITTED."
         )
     )
     canonical_hash_a: Optional[str]
@@ -319,6 +327,7 @@ def compare(payload: CompareRequest) -> dict:
             "canonical_equivalent": None,
             "governance_equivalent": None,
             "fracture_boundary": [],
+            "normalization_version": None,
             "canonical_hash_a": None,
             "canonical_hash_b": None,
             "boundary_context_hash_a": None,
@@ -330,8 +339,8 @@ def compare(payload: CompareRequest) -> dict:
     ctx_a = AuthorityContext(**payload.runtime_a.authority_context.model_dump())
     ctx_b = AuthorityContext(**payload.runtime_b.authority_context.model_dump())
 
-    canonical_hash_a = compute_canonical_hash(payload.runtime_a.decision)
-    canonical_hash_b = compute_canonical_hash(payload.runtime_b.decision)
+    canonical_hash_a = compute_canonical_hash_dcn2(payload.runtime_a.decision)
+    canonical_hash_b = compute_canonical_hash_dcn2(payload.runtime_b.decision)
 
     authority_a = ctx_a.model_dump()
     authority_b = ctx_b.model_dump()
@@ -374,6 +383,7 @@ def compare(payload: CompareRequest) -> dict:
         "canonical_equivalent": canonical_equivalent,
         "governance_equivalent": governance_equivalent,
         "fracture_boundary": fracture_boundary,
+        "normalization_version": DCN_2,
         "canonical_hash_a": canonical_hash_a,
         "canonical_hash_b": canonical_hash_b,
         "boundary_context_hash_a": boundary_context_hash_a,

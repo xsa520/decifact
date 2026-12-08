@@ -513,11 +513,13 @@ Identical submitted references and matching hashes, even of
 placeholder values such as `"x"`, do not establish a shared
 comparison basis.
 
-Hash limits: `canonical_equivalent` compares a hash of the submitted
-decision object in which the values of top-level keys whose names
-contain `hash` or `reference` are blanked, so differences in those
-keys are not detected. `governance_equivalent` compares a hash of the
-submitted `authority_context` fields.
+Hashing: `canonical_equivalent` compares DCN-2 hashes of the two
+submitted decision objects; every field, top-level or nested, is
+hashed as submitted (see "Hash Normalization Contract" below). The
+response names the normalization in `normalization_version`.
+`governance_equivalent` compares a hash of the submitted
+`authority_context` fields. A hash match is a diagnostic, never a
+classification.
 
 ### `/compare` response contract and migration (2026-12-08)
 
@@ -545,6 +547,7 @@ Read a response in this order:
 | `canonical_equivalent` | bool or null | Decision hash comparison (see hash limits); diagnostic; `null` when `NOT_ADMITTED` |
 | `governance_equivalent` | bool or null | Authority-field hash comparison; diagnostic; `null` when `NOT_ADMITTED` |
 | `fracture_boundary` | string[] | Proxy diagnostics; `no_shared_canonical_reference` means the submitted strings differ, not that the judgments are incomparable |
+| `normalization_version` | `"DCN-2"` or null | Normalization used for the decision hashes; `null` when `NOT_ADMITTED` |
 | `canonical_hash_a/b`, `boundary_context_hash_a/b` | string or null | `null` when `NOT_ADMITTED` |
 | `replayable` | bool or null | Deprecated static marker: `true` on admitted responses for compatibility, `null` when `NOT_ADMITTED`; no replay is performed |
 
@@ -579,6 +582,7 @@ Changes for existing clients:
   "canonical_equivalent": null,
   "governance_equivalent": null,
   "fracture_boundary": [],
+  "normalization_version": null,
   "canonical_hash_a": null,
   "canonical_hash_b": null,
   "boundary_context_hash_a": null,
@@ -606,6 +610,7 @@ Proxy match routed to human review (identical placeholder inputs):
   "canonical_equivalent": true,
   "governance_equivalent": true,
   "fracture_boundary": [],
+  "normalization_version": "DCN-2",
   "canonical_hash_a": "9f1c...",
   "canonical_hash_b": "9f1c...",
   "boundary_context_hash_a": "4ab2...",
@@ -614,6 +619,40 @@ Proxy match routed to human review (identical placeholder inputs):
   "sovereignty_principle": "canonical boundary must exist before layer instantiation"
 }
 ```
+
+### Hash Normalization Contract (DCN-2 / BR-2)
+
+`POST /canonicalize` and the `/compare` hash diagnostics use versioned
+normalization. Three version fields are independent:
+
+| Field | Values | Meaning |
+|---|---|---|
+| `normalization_version` | `DCN-2` (default), `DCN-1` (legacy) | DCN-2 hashes every `canonical_object` field, top-level or nested, with no exclusion by name. DCN-1 (frozen) blanks the values of top-level keys whose names contain `hash` or `reference`. Both serialize with `json.dumps(sort_keys=True, ensure_ascii=False, indent=2)`. |
+| `boundary_reference_version` | `BR-2` (with DCN-2), `BR-1` (with DCN-1) | BR-2: `"dcn2.br2." + sha256("DCN-2:BR-2:" + canonical_hash + ":" + boundary_context_hash)`, lowercase hex. BR-1 (frozen): bare 64 hex of `sha256("{canonical_hash}:{boundary_context_hash}:1.0.0")`. |
+| `invariant_version` | `1.0.0` | The sovereignty invariant set; unrelated to hashing and unchanged. |
+
+Rules:
+
+- Requests without version fields get DCN-2 / BR-2.
+- Recomputing a historical value requires `"normalization_version":
+  "DCN-1"`; the response has `legacy: true` and an `integrity_scope`
+  note. DCN-1 / BR-1 results are bit-identical to `96aa6e4`.
+- Only DCN-1 + BR-1 and DCN-2 + BR-2 are accepted. Any other
+  combination or unknown value is rejected with HTTP 422; versions are
+  never guessed. `boundary_reference_version: "BR-1"` without
+  `normalization_version: "DCN-1"` is rejected.
+- Engine outputs are returned in the response only. Writing them back
+  into `canonical_object` changes the hash, because the object changed.
+- A bare 64-hex string is read as a BR-1 reference only when it is
+  known to come from Decifact `/canonicalize`.
+
+Changes for existing `/canonicalize` clients: the default
+`boundary_reference` now has the `dcn2.br2.` prefix, and
+`canonical_hash` now covers fields whose names contain `hash` or
+`reference`. Send `"normalization_version": "DCN-1"` to reproduce a
+value computed before this change. The `/compare` decision hashes now
+use DCN-2, so `canonical_equivalent` can be `false` for decisions that
+differ only in such fields.
 
 Guardian V0.3 examines constitutional conditions and prohibitions
 surrounding cross-domain acceptance. Decifact does not implement
