@@ -446,7 +446,7 @@ It exposes whether their decisions match the comparison conditions represented u
 
 | Endpoint | Function |
 |----------|----------|
-| `POST /verify-equivalence` | Decision equivalence verification |
+| `POST /verify-equivalence` | Compares invariants extracted from two submitted decision objects. Does not apply `/compare` admission, routing or rules |
 | `POST /canonicalize` | Canonical boundary engine |
 | `POST /compare` | Cross-runtime fracture inspection with comparability classification |
 
@@ -462,28 +462,39 @@ before equivalence can be evaluated.
 - `admission_status` — `ADMITTED` or `NOT_ADMITTED`. `NOT_ADMITTED`
   means required governance evidence (decision object,
   `authority_domain`, `policy_reference`, `execution_context`) is
-  missing or empty; no comparison is performed and
-  `missing_evidence` lists what is absent. In Phase 1, `ADMITTED`
-  only means those fields are present. It is not `VERIFIED_CONSTITUTED`.
+  missing, `null` or empty; no comparison is performed and
+  `missing_evidence` lists what to supply before resubmitting
+  (`routing` stays `null`). In Phase 1, `ADMITTED` only means those
+  fields are present (`admission_basis: REQUIRED_FIELDS_PRESENT`).
+  It is not `VERIFIED_CONSTITUTED`: the governance evidence is not
+  verified.
 - `comparability_classification` — one of the three classifications
-  below, or `null` when no determination was made.
+  below, or `null` when no determination was made. Always read it
+  together with `determination_basis`.
 - `routing` — `HUMAN_REVIEW_REQUIRED` when the policy references
-  differ and no applicable comparison rule exists, otherwise `null`.
+  differ and the current rule table has no applicable rule, otherwise
+  `null`. It does not assign a reviewer.
 
-Malformed requests (unparseable JSON, wrong types, missing
-`runtime_a` / `runtime_b`) are format errors (HTTP 422), not
-`NOT_ADMITTED`.
+Malformed requests (unparseable JSON, wrong types such as an array
+in place of an object or a number in place of a string, missing or
+`null` `runtime_a` / `runtime_b`) are format errors (HTTP 422), not
+`NOT_ADMITTED`. An explicit `null` for a governance field or for
+`decision` is treated as missing evidence (`NOT_ADMITTED`).
 
 When a determination is made, it is one of three classifications:
 
-**`EQUIVALENT`**
-A shared comparison basis exists and governance conditions are identical.
+**`EQUIVALENT`** (Phase 1: `determination_basis: PHASE1_POLICY_REFERENCE_PROXY`)
+The submitted `policy_reference` strings are identical and the
+submitted decision and authority fields hash-match. In Phase 1 this
+is a proxy result on unverified fields, not a verified Layer 3
+determination that a shared comparison basis exists.
 
-**`NON_EQUIVALENT`**
-A shared comparison basis exists, but governance conditions differ.
-The comparison is valid; the result is disagreement.
+**`NON_EQUIVALENT`** (Phase 1: `determination_basis: PHASE1_POLICY_REFERENCE_PROXY`)
+The submitted `policy_reference` strings are identical, but the
+submitted decision or authority fields differ. Same proxy limits as
+above.
 
-**`FORMALLY_INCOMPARABLE`**
+**`FORMALLY_INCOMPARABLE`** (`determination_basis: BASIS_RULE`)
 Both judgments are admitted, and an explicit applicable comparison
 rule establishes that no valid comparison basis exists. The response
 cites the rule in `basis_rule_id`.
@@ -503,6 +514,94 @@ equality as a proxy for shared canonical reference detection. This
 proxy is intentionally conservative: when it does not detect a
 shared reference, the implementation makes no determination and
 routes the pair to human review rather than classifying it.
+
+### `/compare` response contract and migration (2026-12-08)
+
+The full schema is published at `/openapi.json` as `CompareResponse`.
+Read a response in this order:
+
+1. `admission_status` — if `NOT_ADMITTED`, stop; supply
+   `missing_evidence` and resubmit.
+2. `routing` — if `HUMAN_REVIEW_REQUIRED`, there is no classification.
+3. `comparability_classification` with `determination_basis`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `admission_status` | `"ADMITTED"` or `"NOT_ADMITTED"` | Field presence only |
+| `admission_basis` | `"REQUIRED_FIELDS_PRESENT"` | Always this value in Phase 1 |
+| `missing_evidence` | string[] | Non-empty only when `NOT_ADMITTED` |
+| `comparability_classification` | string or null | `null` when not admitted or routed to review |
+| `determination_basis` | `"PHASE1_POLICY_REFERENCE_PROXY"`, `"BASIS_RULE"` or null | What the classification rests on |
+| `routing` | `"HUMAN_REVIEW_REQUIRED"` or null | `null` when admitted with a classification, and when `NOT_ADMITTED` |
+| `basis_rule_id` | string or null | Set only with `FORMALLY_INCOMPARABLE` |
+| `canonical_equivalent` | bool or null | Hash comparison of submitted decision objects only; can be `true` when routed to review; `null` when not admitted |
+| `governance_equivalent` | bool or null | Hash comparison of submitted authority fields only; `null` when not admitted |
+| `fracture_boundary` | string[] | Proxy-check diagnostics; `no_shared_canonical_reference` means the submitted strings differ, not that the judgments are incomparable |
+| `canonical_hash_a/b`, `boundary_context_hash_a/b` | string or null | `null` when not admitted |
+| `replayable` | bool | Static marker, `true` in every response including `NOT_ADMITTED`; no replay is performed |
+
+Changes for existing clients:
+
+- `comparability_classification`, the two `*_equivalent` flags and
+  the hashes can now be `null`.
+- Requests missing governance fields now return HTTP 200 with
+  `NOT_ADMITTED` instead of HTTP 422.
+- Different `policy_reference` strings no longer return
+  `FORMALLY_INCOMPARABLE`; they return `routing: HUMAN_REVIEW_REQUIRED`
+  with no classification.
+- New fields: `admission_status`, `admission_basis`,
+  `missing_evidence`, `determination_basis`, `routing`,
+  `basis_rule_id`.
+
+`NOT_ADMITTED` example:
+
+```json
+{
+  "admission_status": "NOT_ADMITTED",
+  "admission_basis": "REQUIRED_FIELDS_PRESENT",
+  "missing_evidence": ["runtime_a.authority_context.policy_reference"],
+  "comparability_classification": null,
+  "determination_basis": null,
+  "routing": null,
+  "basis_rule_id": null,
+  "canonical_equivalent": null,
+  "governance_equivalent": null,
+  "fracture_boundary": [],
+  "canonical_hash_a": null,
+  "canonical_hash_b": null,
+  "boundary_context_hash_a": null,
+  "boundary_context_hash_b": null,
+  "replayable": true,
+  "sovereignty_principle": "canonical boundary must exist before layer instantiation"
+}
+```
+
+Phase 1 proxy `EQUIVALENT` example (placeholder inputs, unverified):
+
+```json
+{
+  "admission_status": "ADMITTED",
+  "admission_basis": "REQUIRED_FIELDS_PRESENT",
+  "missing_evidence": [],
+  "comparability_classification": "EQUIVALENT",
+  "determination_basis": "PHASE1_POLICY_REFERENCE_PROXY",
+  "routing": null,
+  "basis_rule_id": null,
+  "canonical_equivalent": true,
+  "governance_equivalent": true,
+  "fracture_boundary": [],
+  "canonical_hash_a": "9f1c...",
+  "canonical_hash_b": "9f1c...",
+  "boundary_context_hash_a": "4ab2...",
+  "boundary_context_hash_b": "4ab2...",
+  "replayable": true,
+  "sovereignty_principle": "canonical boundary must exist before layer instantiation"
+}
+```
+
+This result only means the submitted fields match under the proxy.
+Two placeholder records with identical fields would produce it.
+
 
 Guardian V0.3 examines constitutional conditions and prohibitions
 surrounding cross-domain acceptance. Decifact does not implement
@@ -675,8 +774,8 @@ The question is:
 > Was anyone checking whether these two "valid" decisions could ever be placed on the same basis to begin with?
 
 When the current `policy_reference`-equality proxy does not establish
-a shared canonical reference and no applicable comparison rule
-exists, Decifact returns:
+a shared canonical reference and the current rule table has no
+applicable rule, Decifact returns (excerpt):
 
 ```json
 {
@@ -693,10 +792,11 @@ This is not a classification. It does not indicate failure,
 disagreement, policy violation, or incomparability.
 
 It indicates that the current `policy_reference`-equality proxy did
-not find these systems on the same comparison basis, and that no
-applicable rule exists to decide whether a valid basis exists. The
-question is routed to human review instead of being answered by the
-proxy.
+not find these systems on the same comparison basis, and that the
+current rule table has no applicable rule to decide whether a valid
+basis exists. It does not mean no such rule exists elsewhere, and it
+does not assign a reviewer. The question is routed to human review
+instead of being answered by the proxy.
 
 ---
 
@@ -790,8 +890,10 @@ records but operating under different policy foundations:
 ```json
 {
   "admission_status": "ADMITTED",
+  "admission_basis": "REQUIRED_FIELDS_PRESENT",
   "missing_evidence": [],
   "comparability_classification": null,
+  "determination_basis": null,
   "routing": "HUMAN_REVIEW_REQUIRED",
   "basis_rule_id": null,
   "canonical_equivalent": false,
@@ -810,8 +912,8 @@ records but operating under different policy foundations:
 
 No comparison determination is made: under the current
 `policy_reference`-equality proxy these systems were not placed on
-the same comparison reference, and no applicable rule establishes
-whether a valid basis exists. `FORMALLY_INCOMPARABLE` would require
+the same comparison reference, and the current rule table has no
+applicable rule establishing whether a valid basis exists. `FORMALLY_INCOMPARABLE` would require
 such a rule.
 
 The `replayable` field is a static implementation marker. It does

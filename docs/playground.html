@@ -257,17 +257,25 @@
     const API_URL = "http://127.0.0.1:8000/compare";
 
     const INTERPRETATIONS = {
-      EQUIVALENT: "These decisions share the same governance foundation.",
-      NON_EQUIVALENT: "Same governance basis. Conditions differ.",
+      EQUIVALENT: "Phase 1 proxy result: the submitted policy_reference strings are identical, " +
+        "and the submitted decision and authority fields match.",
+      NON_EQUIVALENT: "Phase 1 proxy result: the submitted policy_reference strings are identical, " +
+        "but the submitted decision or authority fields differ.",
       FORMALLY_INCOMPARABLE: "An applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement — a structural finding."
     };
 
     const NOT_ADMITTED_TEXT =
-      "Required governance evidence is missing. No comparison was performed and no classification was made.";
+      "Required governance evidence is missing, null or empty. No comparison was performed and no " +
+      "classification was made. Supply the listed fields and resubmit.";
+
+    const PROXY_CAVEAT =
+      " ADMITTED only means the required fields are present. The governance evidence was not verified, " +
+      "so this is not a verified comparison determination.";
 
     const HUMAN_REVIEW_TEXT =
-      "The policy references differ and no applicable comparison rule exists. " +
-      "No comparison determination was made. This is not a finding that the decisions are incomparable.";
+      "The policy references differ and the current rule table has no applicable rule. " +
+      "No comparison determination was made, and no reviewer has been assigned. " +
+      "This is not a finding that the decisions are incomparable.";
 
     const CLASSIFICATION_CLASSES = {
       EQUIVALENT: "equivalent",
@@ -342,10 +350,15 @@
 
       if (classification && CLASSIFICATION_CLASSES[classification]) {
         let interpretation = INTERPRETATIONS[classification];
+        let label = "Comparison determination";
+        if (data.determination_basis === "PHASE1_POLICY_REFERENCE_PROXY") {
+          label = "Phase 1 proxy result — not verified";
+          interpretation += PROXY_CAVEAT;
+        }
         if (data.basis_rule_id) {
           interpretation += " (rule: " + data.basis_rule_id + ")";
         }
-        render("Comparison determination", classification,
+        render(label, classification,
           CLASSIFICATION_CLASSES[classification], fractures, interpretation);
         return;
       }

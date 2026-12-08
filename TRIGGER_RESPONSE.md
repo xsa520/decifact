@@ -14,7 +14,19 @@ established that no valid comparison basis exists. When the
 implementation simply cannot establish a basis (for example,
 different `policy_reference` strings with no applicable rule), it
 makes no classification and routes the pair to
-`HUMAN_REVIEW_REQUIRED`. It is distinct from a completed
+`HUMAN_REVIEW_REQUIRED`.
+
+Two outcomes are not classifications:
+
+- `NOT_ADMITTED`: required governance evidence is missing, `null` or
+  empty. No comparison is performed; the missing fields are listed.
+- `HUMAN_REVIEW_REQUIRED` (routing): references differ and the
+  current rule table has no applicable rule. No classification is
+  made and no reviewer is assigned.
+
+In Phase 1, `EQUIVALENT` and `NON_EQUIVALENT` are proxy results on
+unverified submitted fields (`determination_basis:
+PHASE1_POLICY_REFERENCE_PROXY`), not verified determinations. It is distinct from a completed
 comparison that found non-equivalence.
 
 A Decifact result describes a relationship between judgments. It does

@@ -32,8 +32,8 @@ Is this a disagreement — or an incomparability?
 
 | Classification | Meaning |
 |---|---|
-| EQUIVALENT | Shared comparison basis exists. Governance conditions are identical. |
-| NON_EQUIVALENT | Shared comparison basis exists. Conditions differ. Valid disagreement. |
+| EQUIVALENT | Phase 1 proxy: identical submitted `policy_reference` strings and matching submitted fields. Not a verified determination. |
+| NON_EQUIVALENT | Phase 1 proxy: identical submitted `policy_reference` strings, but submitted fields differ. Not a verified determination. |
 | FORMALLY_INCOMPARABLE | Both judgments admitted, and an applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement. A structural finding. |
 
 > FORMALLY_INCOMPARABLE is not an error. It is a first-class governance result.
@@ -42,8 +42,13 @@ Two other outcomes are not classifications:
 
 | Outcome | Meaning |
 |---|---|
-| NOT_ADMITTED | Required governance evidence is missing or empty. No comparison is performed; `missing_evidence` lists what is absent. |
-| HUMAN_REVIEW_REQUIRED (routing) | Policy references differ and no applicable comparison rule exists. No classification is made. This is not a finding of incomparability. |
+| NOT_ADMITTED | Required governance evidence is missing, `null` or empty. No comparison is performed; supply the fields in `missing_evidence` and resubmit. |
+| HUMAN_REVIEW_REQUIRED (routing) | Policy references differ and the current rule table has no applicable rule. No classification is made and no reviewer is assigned. This is not a finding of incomparability. |
+
+> `ADMITTED` only means the required fields are present. Check
+> `determination_basis`: `PHASE1_POLICY_REFERENCE_PROXY` marks a proxy
+> result on unverified fields. Full response contract: README,
+> "`/compare` response contract and migration".
 
 > **Current implementation note**
 >
@@ -91,7 +96,7 @@ authority_context.authority_domain = "UAE-Health-Ministry"
 authority_context.policy_reference = "UAE-AI-Framework-v2026"
 authority_context.admissibility_scope = "clinical-oversight"
 
-### Expected response
+### Expected response (excerpt; see README for the full response)
 
 ```json
 {"admission_status":"ADMITTED","comparability_classification":null,"routing":"HUMAN_REVIEW_REQUIRED","fracture_boundary":["no_shared_canonical_reference"],"replayable":true}
@@ -122,7 +127,7 @@ comparable.
 
 `POST /canonicalize` — Extract canonical invariants from a governance object
 `POST /compare` — Classify two governance decisions: EQUIVALENT, NON_EQUIVALENT, or FORMALLY_INCOMPARABLE (or report NOT_ADMITTED / route to HUMAN_REVIEW_REQUIRED)
-`POST /verify-equivalence` — Verify whether two governance decisions share the same invariant boundary
+`POST /verify-equivalence` — Compare the invariants extracted from two submitted decision objects. It does not apply `/compare` admission, routing or rules, and is not an alternative path to a `/compare` determination
 
 ## 6. What Decifact Does NOT Do
 
