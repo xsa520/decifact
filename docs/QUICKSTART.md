@@ -32,18 +32,32 @@ Is this a disagreement — or an incomparability?
 
 | Classification | Meaning |
 |---|---|
-| EQUIVALENT | Shared comparison basis exists. Governance conditions are identical. |
-| NON_EQUIVALENT | Shared comparison basis exists. Conditions differ. Valid disagreement. |
-| FORMALLY_INCOMPARABLE | No shared comparison basis detected. Not a disagreement. A structural finding. |
+| EQUIVALENT | Reserved for a rule-supported determination on a valid shared basis. Not returned in Phase 1. |
+| NON_EQUIVALENT | Reserved for a rule-supported determination on a valid shared basis. Not returned in Phase 1. |
+| FORMALLY_INCOMPARABLE | Both judgments admitted, and an applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement. A structural finding. |
 
 > FORMALLY_INCOMPARABLE is not an error. It is a first-class governance result.
+
+Two other outcomes are not classifications:
+
+| Outcome | Meaning |
+|---|---|
+| NOT_ADMITTED | Required governance evidence is missing, `null` or empty. No comparison is performed; supply the fields in `missing_evidence` and resubmit. |
+| HUMAN_REVIEW_REQUIRED (routing) | Admitted, but the current rule table has no applicable rule, whether or not the Phase 1 proxy matched. No classification is made and no reviewer is assigned. This is not a finding of incomparability or of equivalence. |
+
+> `ADMITTED` only means the Phase 1 required-fields check passed. The
+> Phase 1 proxy (`proxy_check`, hash flags, `fracture_boundary`) is
+> diagnostic only: identical references and matching hashes, even of
+> placeholder values, are never reported as `EQUIVALENT`. Full
+> response contract: README, "`/compare` response contract and
+> migration".
 
 > **Current implementation note**
 >
 > Shared-reference detection currently uses exact `policy_reference`
-> equality as a Phase 1 proxy. A `FORMALLY_INCOMPARABLE` result
-> therefore means no shared basis was detected under that proxy; it
-> does not rule out a separately governed translation mechanism.
+> equality as a Phase 1 proxy. Different references alone never
+> produce `FORMALLY_INCOMPARABLE`; Phase 1 ships with no comparison
+> rules, so such pairs are routed to `HUMAN_REVIEW_REQUIRED`.
 >
 > Classification result ≠ permission to rely or execute.
 
@@ -84,16 +98,16 @@ authority_context.authority_domain = "UAE-Health-Ministry"
 authority_context.policy_reference = "UAE-AI-Framework-v2026"
 authority_context.admissibility_scope = "clinical-oversight"
 
-### Expected response
+### Expected response (excerpt; see README for the full response)
 
 ```json
-{"comparability_classification":"FORMALLY_INCOMPARABLE","fracture_boundary":["no_shared_canonical_reference"],"replayable":true}
+{"admission_status":"ADMITTED","comparability_classification":null,"routing":"HUMAN_REVIEW_REQUIRED","proxy_check":{"method":"PHASE1_POLICY_REFERENCE_PROXY","policy_reference_identical":false},"fracture_boundary":["no_shared_canonical_reference"],"replayable":true}
 ```
 
 > **Replayability note**
 >
-> The current `replayable: true` value is a static implementation
-> marker. It does not mean that replay was performed, that a replay
+> `replayable` is a deprecated static implementation marker (`true`
+> on admitted responses, `null` on `NOT_ADMITTED`). It does not mean that replay was performed, that a replay
 > engine is available, or that all materials required for independent
 > reconstruction have been preserved.
 >
@@ -114,8 +128,8 @@ comparable.
 ## 5. Three Endpoints
 
 `POST /canonicalize` — Extract canonical invariants from a governance object
-`POST /compare` — Classify two governance decisions: EQUIVALENT, NON_EQUIVALENT, or FORMALLY_INCOMPARABLE
-`POST /verify-equivalence` — Verify whether two governance decisions share the same invariant boundary
+`POST /compare` — Check admission of two governance decisions, run the Phase 1 proxy diagnostics, and classify only where an applicable rule supports it (Phase 1: NOT_ADMITTED or HUMAN_REVIEW_REQUIRED; FORMALLY_INCOMPARABLE only with a rule)
+`POST /verify-equivalence` — Compare the invariants extracted from two submitted decision objects. It does not apply `/compare` admission, routing or rules, and is not an alternative path to a `/compare` determination
 
 ## 6. What Decifact Does NOT Do
 

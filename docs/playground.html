@@ -145,6 +145,18 @@
       color: #f85149;
     }
 
+    .classification.not-admitted,
+    .classification.human-review {
+      color: #8b949e;
+    }
+
+    .dimension-label {
+      color: #8b949e;
+      font-size: 0.8125rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
     .interpretation {
       color: #8b949e;
       font-size: 1rem;
@@ -244,11 +256,29 @@
   <script>
     const API_URL = "http://127.0.0.1:8000/compare";
 
+    // Only rule-supported classifications are shown as determinations.
     const INTERPRETATIONS = {
-      EQUIVALENT: "These decisions share the same governance foundation.",
-      NON_EQUIVALENT: "Same governance basis. Conditions differ.",
-      FORMALLY_INCOMPARABLE: "No shared comparison basis. Not a disagreement — a structural finding."
+      EQUIVALENT: "An applicable rule supports this determination on a valid shared comparison basis.",
+      NON_EQUIVALENT: "An applicable rule supports this determination on a valid shared comparison basis.",
+      FORMALLY_INCOMPARABLE: "An applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement — a structural finding."
     };
+
+    const NOT_ADMITTED_TEXT =
+      "Required governance evidence is missing, null or empty. No comparison was performed and no " +
+      "classification was made. Supply the listed fields and resubmit.";
+
+    const HUMAN_REVIEW_TEXT =
+      "The current rule table has no applicable rule, so no comparison determination was made " +
+      "and no reviewer has been assigned. ADMITTED only means the Phase 1 required-fields check " +
+      "passed; the governance evidence was not verified.";
+
+    const PROXY_IDENTICAL_TEXT =
+      " Phase 1 proxy diagnostic: the submitted policy_reference strings are identical. " +
+      "This is not a finding of equivalence: identical placeholder values produce the same result.";
+
+    const PROXY_DIFFERENT_TEXT =
+      " Phase 1 proxy diagnostic: the submitted policy_reference strings differ. " +
+      "This is not a finding that the decisions are incomparable.";
 
     const CLASSIFICATION_CLASSES = {
       EQUIVALENT: "equivalent",
@@ -277,30 +307,80 @@
     }
 
     function showError(message) {
+      // Error text can echo user input (e.g. FastAPI 422 details), so it is
+      // always rendered as text, never as HTML.
+      const p = document.createElement("p");
+      p.className = "error";
+      p.textContent = String(message);
       resultEl.classList.remove("hidden");
-      resultEl.innerHTML = '<p class="error">' + message + "</p>";
+      resultEl.replaceChildren(p);
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function listHtml(items) {
+      if (!items || items.length === 0) {
+        return "";
+      }
+      return "<ul class=\"fracture-list\">" +
+        items.map(function (item) {
+          return "<li>" + escapeHtml(item) + "</li>";
+        }).join("") +
+        "</ul>";
+    }
+
+    function render(label, headline, cssClass, items, interpretation) {
+      resultEl.classList.remove("hidden");
+      resultEl.innerHTML =
+        '<p class="dimension-label">' + escapeHtml(label) + "</p>" +
+        '<div class="classification ' + cssClass + '">' + escapeHtml(headline) + "</div>" +
+        listHtml(items) +
+        '<p class="interpretation">' + escapeHtml(interpretation) + "</p>";
     }
 
     function showResult(data) {
-      const classification = data.comparability_classification || "UNKNOWN";
-      const cssClass = CLASSIFICATION_CLASSES[classification] || "";
-      const interpretation = INTERPRETATIONS[classification] || "";
-      const fractures = Array.isArray(data.fracture_boundary) ? data.fracture_boundary : [];
-
-      let fractureHtml = "";
-      if (fractures.length > 0) {
-        fractureHtml = "<ul class=\"fracture-list\">" +
-          fractures.map(function (item) {
-            return "<li>" + item + "</li>";
-          }).join("") +
-          "</ul>";
+      // Admission, determination and routing are separate dimensions.
+      if (data.admission_status === "NOT_ADMITTED") {
+        render("Admission", "NOT_ADMITTED", "not-admitted",
+          Array.isArray(data.missing_evidence) ? data.missing_evidence : [],
+          NOT_ADMITTED_TEXT);
+        return;
       }
 
-      resultEl.classList.remove("hidden");
-      resultEl.innerHTML =
-        '<div class="classification ' + cssClass + '">' + classification + "</div>" +
-        fractureHtml +
-        '<p class="interpretation">' + interpretation + "</p>";
+      const classification = data.comparability_classification;
+      const fractures = Array.isArray(data.fracture_boundary) ? data.fracture_boundary : [];
+
+      if (classification && CLASSIFICATION_CLASSES[classification] &&
+          data.determination_basis === "BASIS_RULE") {
+        let interpretation = INTERPRETATIONS[classification];
+        if (data.basis_rule_id) {
+          interpretation += " (rule: " + data.basis_rule_id + ")";
+        }
+        render("Comparison determination", classification,
+          CLASSIFICATION_CLASSES[classification], fractures, interpretation);
+        return;
+      }
+
+      if (data.routing === "HUMAN_REVIEW_REQUIRED") {
+        let interpretation = HUMAN_REVIEW_TEXT;
+        const proxy = data.proxy_check;
+        if (proxy && proxy.policy_reference_identical === true) {
+          interpretation += PROXY_IDENTICAL_TEXT;
+        } else if (proxy && proxy.policy_reference_identical === false) {
+          interpretation += PROXY_DIFFERENT_TEXT;
+        }
+        render("Routing — no comparison determination", "HUMAN_REVIEW_REQUIRED",
+          "human-review", fractures, interpretation);
+        return;
+      }
+
+      showError("Unrecognized response from server.");
     }
 
     compareBtn.addEventListener("click", async function () {

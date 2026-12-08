@@ -30,13 +30,17 @@ Not whether they should be executed.
 
 Only whether a shared comparison basis exists.
 
-Decifact determines:
+Decifact's comparison classifications are:
 
 - **`EQUIVALENT`**
 - **`NON_EQUIVALENT`**
 - **`FORMALLY_INCOMPARABLE`**
 
-and returns the classification-driving fracture boundary currently
+A classification is returned only when admitted inputs and an
+applicable rule support it. The current Phase 1 implementation has no
+such rules: it reports `NOT_ADMITTED` or routes to
+`HUMAN_REVIEW_REQUIRED` with proxy diagnostics (see Comparability
+Classification below). It returns the classification-driving fracture boundary currently
 preserved by the implementation.
 
 Additional evaluated diagnostics may not yet be retained in all
@@ -346,15 +350,15 @@ reconstructable or inspectable. Evidence is not authority. Capability
 is not authority.
 
 The current implementation does not perform this readiness
-verification. Request validation may establish that required schema
-fields are present, including empty strings, and `decision` remains
-an unconstrained object. Field presence is not verified constitution.
-There is no executable `INCOMPLETE`, `STRUCTURALLY_COMPLETE`,
-`VERIFIED_CONSTITUTED`, or `HOLD` state machine. A request accepted
-by the current schema still proceeds into Phase 1 comparison.
-Shared-reference detection remains exact `policy_reference` equality.
-`replayable: true` remains a static marker, not executed
-reconstruction. Existing examples in this repository are not
+verification. The Phase 1 admission check only requires the
+required fields to be present and non-empty; a non-empty `decision`
+object remains otherwise unconstrained. Field presence is not
+verified constitution. There is no executable `INCOMPLETE`,
+`STRUCTURALLY_COMPLETE`, `VERIFIED_CONSTITUTED`, or `HOLD` state
+machine. An admitted request proceeds only into the Phase 1 proxy
+check (exact `policy_reference` equality), which produces diagnostics
+and human-review routing, never a classification. `replayable` is a
+deprecated static marker, not executed reconstruction. Existing examples in this repository are not
 retroactively `VERIFIED_CONSTITUTED`.
 
 ### Allowed behavior
@@ -443,7 +447,7 @@ It exposes whether their decisions match the comparison conditions represented u
 
 | Endpoint | Function |
 |----------|----------|
-| `POST /verify-equivalence` | Decision equivalence verification |
+| `POST /verify-equivalence` | Compares invariants extracted from two submitted decision objects. Does not apply `/compare` admission, routing or rules |
 | `POST /canonicalize` | Canonical boundary engine |
 | `POST /compare` | Cross-runtime fracture inspection with comparability classification |
 
@@ -454,32 +458,162 @@ It exposes whether their decisions match the comparison conditions represented u
 Decifact treats comparability as a condition that must be established
 before equivalence can be evaluated.
 
-`/compare` returns one of three classifications:
+`/compare` reports three separate dimensions:
 
-**`EQUIVALENT`**
-A shared comparison basis exists and governance conditions are identical.
+- `admission_status` — `ADMITTED` or `NOT_ADMITTED`, the result of the
+  check named in `admission_basis` (`PHASE1_REQUIRED_FIELDS_CHECK`:
+  `decision` must be a non-empty object, and `authority_domain`,
+  `policy_reference` and `execution_context` must be present,
+  non-`null` and not empty or whitespace-only). `NOT_ADMITTED` means
+  no comparison is performed; `missing_evidence` lists what to supply
+  before resubmitting, and `routing` stays `null`. `ADMITTED` is not
+  `VERIFIED_CONSTITUTED`: the governance evidence is not verified.
+- `comparability_classification` — set only when an explicit
+  applicable rule supports a determination (`determination_basis:
+  BASIS_RULE`, rule cited in `basis_rule_id`). Otherwise `null`.
+- `routing` — `HUMAN_REVIEW_REQUIRED` for every admitted pair without
+  a rule-supported classification: the current rule table has no
+  applicable rule. It does not assign a reviewer, and it does not mean
+  that no such rule exists elsewhere.
 
-**`NON_EQUIVALENT`**
-A shared comparison basis exists, but governance conditions differ.
-The comparison is valid; the result is disagreement.
+Malformed requests (unparseable JSON, wrong types such as an array
+in place of an object or a number in place of a string, missing or
+`null` `runtime_a` / `runtime_b`) are format errors (HTTP 422), not
+`NOT_ADMITTED`. An explicit `null` for a governance field or for
+`decision` is treated as missing evidence (`NOT_ADMITTED`).
+
+The classification values are:
+
+**`EQUIVALENT`** / **`NON_EQUIVALENT`**
+Reserved for a determination supported by an applicable rule on a
+valid shared comparison basis. Phase 1 has no rules that produce
+them, so Phase 1 never returns them.
 
 **`FORMALLY_INCOMPARABLE`**
-The current implementation did not detect a shared comparison basis
-under its Phase 1 `policy_reference` equality proxy.
-This is a valid result within the implemented evaluation model. It
-does not prove that no translation or comparison basis could be
-established by a broader mechanism.
+Both judgments are admitted, and an explicit applicable comparison
+rule establishes that no valid comparison basis exists. The response
+cites the rule in `basis_rule_id`.
 This is a first-class result, not an error condition.
+
+Phase 1 ships with an empty rule table, so in Phase 1 every admitted
+pair receives no classification and is routed to
+`HUMAN_REVIEW_REQUIRED`.
 
 > Two systems can each have valid governance records and still be
 > operating on incommensurable decision logic. That is not a
 > deployment problem. It is a proof problem.
 
-The current Phase 1 implementation uses `policy_reference`
-equality as a proxy for shared canonical reference detection. This
-proxy is intentionally conservative and may classify some
-translatable governance frameworks as formally incomparable under
-this proxy.
+### The Phase 1 proxy check (diagnostic only)
+
+The current implementation also runs a Phase 1 `policy_reference`
+equality proxy and reports it in `proxy_check`,
+`canonical_equivalent`, `governance_equivalent` and
+`fracture_boundary`. These are diagnostics, never a classification.
+Identical submitted references and matching hashes, even of
+placeholder values such as `"x"`, do not establish a shared
+comparison basis.
+
+Hash limits: `canonical_equivalent` compares a hash of the submitted
+decision object in which the values of top-level keys whose names
+contain `hash` or `reference` are blanked, so differences in those
+keys are not detected. `governance_equivalent` compares a hash of the
+submitted `authority_context` fields.
+
+### `/compare` response contract and migration (2026-12-08)
+
+The full schema is published at `/openapi.json` as `CompareResponse`.
+Read a response in this order:
+
+1. `admission_status` — if `NOT_ADMITTED`, stop; supply
+   `missing_evidence` and resubmit.
+2. `routing` — if `HUMAN_REVIEW_REQUIRED`, there is no classification.
+3. `comparability_classification` with `determination_basis` and
+   `basis_rule_id`.
+
+`proxy_check` and the hash flags are diagnostics only.
+
+| Field | Type | Notes |
+|---|---|---|
+| `admission_status` | `"ADMITTED"` or `"NOT_ADMITTED"` | Result of the admission check |
+| `admission_basis` | `"PHASE1_REQUIRED_FIELDS_CHECK"` | Name of the check that was run, not its result |
+| `missing_evidence` | string[] | Fields that failed the check; non-empty only when `NOT_ADMITTED` |
+| `comparability_classification` | string or null | Set only with `determination_basis: BASIS_RULE`; `null` throughout Phase 1 except rule-supported `FORMALLY_INCOMPARABLE` |
+| `determination_basis` | `"BASIS_RULE"` or null | |
+| `routing` | `"HUMAN_REVIEW_REQUIRED"` or null | `null` when `NOT_ADMITTED` or classified |
+| `basis_rule_id` | string or null | Rule supporting the classification |
+| `proxy_check` | object or null | `{method: "PHASE1_POLICY_REFERENCE_PROXY", policy_reference_identical: bool}`; `null` when `NOT_ADMITTED` |
+| `canonical_equivalent` | bool or null | Decision hash comparison (see hash limits); diagnostic; `null` when `NOT_ADMITTED` |
+| `governance_equivalent` | bool or null | Authority-field hash comparison; diagnostic; `null` when `NOT_ADMITTED` |
+| `fracture_boundary` | string[] | Proxy diagnostics; `no_shared_canonical_reference` means the submitted strings differ, not that the judgments are incomparable |
+| `canonical_hash_a/b`, `boundary_context_hash_a/b` | string or null | `null` when `NOT_ADMITTED` |
+| `replayable` | bool or null | Deprecated static marker: `true` on admitted responses for compatibility, `null` when `NOT_ADMITTED`; no replay is performed |
+
+Changes for existing clients:
+
+- Phase 1 no longer returns `EQUIVALENT` or `NON_EQUIVALENT`. Pairs
+  that used to get them now get `comparability_classification: null`,
+  `routing: HUMAN_REVIEW_REQUIRED`, and the proxy diagnostics.
+- Different `policy_reference` strings no longer return
+  `FORMALLY_INCOMPARABLE`; they get the same human-review response.
+- Requests missing governance fields now return HTTP 200 with
+  `NOT_ADMITTED` instead of HTTP 422.
+- `comparability_classification`, the two `*_equivalent` flags, the
+  hashes and `replayable` can now be `null`. `replayable` is
+  deprecated.
+- New fields: `admission_status`, `admission_basis`,
+  `missing_evidence`, `determination_basis`, `routing`,
+  `basis_rule_id`, `proxy_check`.
+
+`NOT_ADMITTED` example:
+
+```json
+{
+  "admission_status": "NOT_ADMITTED",
+  "admission_basis": "PHASE1_REQUIRED_FIELDS_CHECK",
+  "missing_evidence": ["runtime_b.authority_context.policy_reference"],
+  "comparability_classification": null,
+  "determination_basis": null,
+  "routing": null,
+  "basis_rule_id": null,
+  "proxy_check": null,
+  "canonical_equivalent": null,
+  "governance_equivalent": null,
+  "fracture_boundary": [],
+  "canonical_hash_a": null,
+  "canonical_hash_b": null,
+  "boundary_context_hash_a": null,
+  "boundary_context_hash_b": null,
+  "replayable": null,
+  "sovereignty_principle": "canonical boundary must exist before layer instantiation"
+}
+```
+
+Proxy match routed to human review (identical placeholder inputs):
+
+```json
+{
+  "admission_status": "ADMITTED",
+  "admission_basis": "PHASE1_REQUIRED_FIELDS_CHECK",
+  "missing_evidence": [],
+  "comparability_classification": null,
+  "determination_basis": null,
+  "routing": "HUMAN_REVIEW_REQUIRED",
+  "basis_rule_id": null,
+  "proxy_check": {
+    "method": "PHASE1_POLICY_REFERENCE_PROXY",
+    "policy_reference_identical": true
+  },
+  "canonical_equivalent": true,
+  "governance_equivalent": true,
+  "fracture_boundary": [],
+  "canonical_hash_a": "9f1c...",
+  "canonical_hash_b": "9f1c...",
+  "boundary_context_hash_a": "4ab2...",
+  "boundary_context_hash_b": "4ab2...",
+  "replayable": true,
+  "sovereignty_principle": "canonical boundary must exist before layer instantiation"
+}
+```
 
 Guardian V0.3 examines constitutional conditions and prohibitions
 surrounding cross-domain acceptance. Decifact does not implement
@@ -652,26 +786,29 @@ The question is:
 > Was anyone checking whether these two "valid" decisions could ever be placed on the same basis to begin with?
 
 When the current `policy_reference`-equality proxy does not establish
-a shared canonical reference, Decifact returns:
+a shared canonical reference and the current rule table has no
+applicable rule, Decifact returns (excerpt):
 
 ```json
 {
-  "comparability_classification": "FORMALLY_INCOMPARABLE",
+  "admission_status": "ADMITTED",
+  "comparability_classification": null,
+  "routing": "HUMAN_REVIEW_REQUIRED",
   "fracture_boundary": [
     "no_shared_canonical_reference"
   ]
 }
 ```
 
-This is a first-class governance finding.
-
-The result does not indicate failure, disagreement, or policy violation.
+This is not a classification. It does not indicate failure,
+disagreement, policy violation, or incomparability.
 
 It indicates that the current `policy_reference`-equality proxy did
-not find these systems on the same comparison basis, without one
-jurisdiction inheriting the authority assumptions of the other. It
-does not rule out a translation mechanism a broader implementation
-could establish.
+not find these systems on the same comparison basis, and that the
+current rule table has no applicable rule to decide whether a valid
+basis exists. It does not mean no such rule exists elsewhere, and it
+does not assign a reviewer. The question is routed to human review
+instead of being answered by the proxy.
 
 ---
 
@@ -757,14 +894,24 @@ curl -X POST https://<your-endpoint>/verify-equivalence \
 }
 ```
 
-### Response — Formally Incomparable (Cross-Jurisdiction Example)
+### Response — Human Review Required (Cross-Jurisdiction Example)
 
 Two independently governed ministries, each with valid governance
 records but operating under different policy foundations:
 
 ```json
 {
-  "comparability_classification": "FORMALLY_INCOMPARABLE",
+  "admission_status": "ADMITTED",
+  "admission_basis": "PHASE1_REQUIRED_FIELDS_CHECK",
+  "missing_evidence": [],
+  "comparability_classification": null,
+  "determination_basis": null,
+  "routing": "HUMAN_REVIEW_REQUIRED",
+  "basis_rule_id": null,
+  "proxy_check": {
+    "method": "PHASE1_POLICY_REFERENCE_PROXY",
+    "policy_reference_identical": false
+  },
   "canonical_equivalent": false,
   "governance_equivalent": false,
   "fracture_boundary": [
@@ -779,13 +926,14 @@ records but operating under different policy foundations:
 }
 ```
 
-`FORMALLY_INCOMPARABLE` means: under the current
-`policy_reference`-equality proxy, these systems were not placed on
-the same comparison reference without one jurisdiction inheriting
-the other's authority assumptions. The finding is structural,
-not a disagreement about outcomes.
+No comparison determination is made: under the current
+`policy_reference`-equality proxy these systems were not placed on
+the same comparison reference, and the current rule table has no
+applicable rule establishing whether a valid basis exists. `FORMALLY_INCOMPARABLE` would require
+such a rule.
 
-The `replayable` field is a static implementation marker. It does
+The `replayable` field is a deprecated static implementation marker
+(`true` on admitted `/compare` responses, `null` on `NOT_ADMITTED`). It does
 not report that an actual replay was performed, or that all
 materials required for independent reconstruction are available.
 See `docs/implementation-items.md` for tracked follow-up work.

@@ -1,3 +1,4 @@
 fastapi
 uvicorn
 pytest
+httpx2  # test-only: required by fastapi.testclient (Starlette TestClient); httpx is deprecated there

@@ -21,6 +21,12 @@ function short-circuits and returns:
 return "FORMALLY_INCOMPARABLE", ["no_shared_canonical_reference"]
 ```
 
+> **Update 2026-12-08:** that branch now returns no classification
+> with routing `HUMAN_REVIEW_REQUIRED` (or `FORMALLY_INCOMPARABLE`
+> only when an applicable rule exists), but it still returns only
+> `["no_shared_canonical_reference"]`. The diagnostics-discarding
+> behavior this item describes is unchanged and remains open.
+
 This discards whatever `_build_fracture_boundary()` had already
 computed in `internal_fracture_boundary` for the same call — e.g.
 `decision_object_divergence`, `authority_assumption_divergence`,
@@ -156,8 +162,10 @@ an unqualified "minimal semantic set."
 
 **Status:** OBSERVED, NOT PATCHED. Recorded for future implementation.
 
-**Observed** (`app/routes/compare.py`): every `/compare` response
-returns `"replayable": true` unconditionally. The code does not
+**Observed** (`app/routes/compare.py`): every admitted `/compare`
+response returns `"replayable": true` unconditionally. (Since
+2026-12-08 `NOT_ADMITTED` responses return `null`, and the field is
+marked deprecated in OpenAPI; the code-level fix below is still open.) The code does not
 check whether decision-time inputs were preserved, whether a
 versioned policy snapshot exists, whether a replay engine is
 available, whether the authority context can be reconstructed, or
@@ -226,17 +234,23 @@ current executable path does not enforce it.
 
 **Current behavior:**
 
-- `/compare` returns only `EQUIVALENT`, `NON_EQUIVALENT`, or
-  `FORMALLY_INCOMPARABLE`.
+- `/compare` returns a classification only where an applicable rule
+  supports it (Phase 1: only `FORMALLY_INCOMPARABLE`, and no rules
+  ship). It reports `NOT_ADMITTED` when required fields are missing or
+  empty, and otherwise routes to `HUMAN_REVIEW_REQUIRED` with the
+  Phase 1 proxy reported as diagnostics only (`proxy_check`). Proxy
+  matches are never reported as `EQUIVALENT` (changed 2026-12-08).
 - Shared-reference detection remains the Phase 1 exact
   `policy_reference` equality proxy. This item does not change that
   proxy.
-- `replayable: true` remains a static marker. The implementation does
+- `replayable: true` remains a static marker on admitted responses
+  (`null` on `NOT_ADMITTED`, deprecated). The implementation does
   not perform independent reconstruction or verification.
-- Request validation establishes structural presence only. Empty
-  strings and an unconstrained `decision` object remain able to pass
-  schema acceptance, and accepted requests still proceed into Phase 1
-  comparison.
+- Admission checks field presence only: missing or empty required
+  fields (including whitespace-only strings and an empty `decision`)
+  return `NOT_ADMITTED` (added 2026-12-08). `ADMITTED` is not
+  `VERIFIED_CONSTITUTED`; the content of a non-empty `decision`
+  object remains unconstrained.
 - There is no executable `INCOMPLETE`, `STRUCTURALLY_COMPLETE`,
   `VERIFIED_CONSTITUTED`, or `HOLD` state machine.
 - Existing examples are not `VERIFIED_CONSTITUTED` records.
