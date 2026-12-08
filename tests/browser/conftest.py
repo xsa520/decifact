@@ -123,27 +123,83 @@ def browser():
         b.close()
 
 
+API_PATH = "/compare"
+NETWORK_MODES = ("real", "intercepted", "none")
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "network_mode(mode): expected evidence source for the /compare request: "
+        "real (through Chromium's network stack), intercepted (Playwright route "
+        "fulfilled it), none (no request expected)")
+
+
 class Recorder:
-    """Collects real network events and console messages for one page."""
+    """Records what the browser actually did on one page.
+
+    Every entry comes from a Playwright event at the moment it happens:
+    request / response / requestfailed / console / pageerror, plus the
+    route handler installed by `intercept()`. Nothing here is written from
+    a test's expectation.
+    """
 
     def __init__(self, page):
         self.requests = []
         self.responses = []
         self.failed = []
         self.console = []
+        self.intercepted = []
+        self._intercepted_requests = []
         page.on("request", lambda r: self.requests.append(
             {"method": r.method, "url": r.url, "headers": r.headers, "post_data": r.post_data}))
-        page.on("response", lambda r: self.responses.append({"url": r.url, "status": r.status}))
-        page.on("requestfailed", lambda r: self.failed.append({"url": r.url, "failure": r.failure}))
+        page.on("response", self._on_response)
+        page.on("requestfailed", lambda r: self.failed.append(
+            {"method": r.method, "url": r.url, "failure": r.failure}))
         page.on("console", lambda m: self.console.append({"type": m.type, "text": m.text}))
         page.on("pageerror", lambda e: self.console.append({"type": "pageerror", "text": str(e)}))
 
-    def api_requests(self, path="/compare"):
+    def _was_intercepted(self, request):
+        return any(request is r for r in self._intercepted_requests)
+
+    def _on_response(self, r):
+        self.responses.append({
+            "method": r.request.method,
+            "url": r.url,
+            "status": r.status,
+            "source": "intercepted" if self._was_intercepted(r.request) else "network",
+        })
+
+    def intercept(self, page, pattern, **fulfill):
+        """Fulfil matching requests in Playwright and record each one."""
+        def handler(route):
+            req = route.request
+            self._intercepted_requests.append(req)
+            self.intercepted.append({"method": req.method, "url": req.url,
+                                     "fulfilled_status": fulfill.get("status", 200)})
+            route.fulfill(**fulfill)
+        page.route(pattern, handler)
+
+    def api_requests(self, path=API_PATH):
         return [r for r in self.requests if r["url"].endswith(path) and r["method"] == "POST"]
+
+    def observed_network_mode(self):
+        """Derive the evidence source of the /compare call from recorded events."""
+        api = self.api_requests()
+        if not api:
+            return "none"
+        intercepted = [i for i in self.intercepted if i["url"].endswith(API_PATH)]
+        if len(intercepted) == len(api):
+            return "intercepted"
+        if not intercepted:
+            return "real"
+        return "mixed"
 
 
 @pytest.fixture
 def page(browser, evidence_dir, request):
+    marker = request.node.get_closest_marker("network_mode")
+    declared = marker.args[0] if marker else None
     context = browser.new_context()
     pg = context.new_page()
     rec = Recorder(pg)
@@ -154,11 +210,18 @@ def page(browser, evidence_dir, request):
         pg.screenshot(path=str(evidence_dir / f"{name}.png"), full_page=True)
     except Exception:
         pass
+    observed = rec.observed_network_mode()
     (evidence_dir / f"{name}.json").write_text(json.dumps({
         "browser_version": browser.version,
+        "network_mode": observed,
+        "network_mode_declared": declared,
         "requests": rec.requests,
         "responses": rec.responses,
         "failed": rec.failed,
+        "intercepted": rec.intercepted,
         "console": rec.console,
     }, indent=2, default=str), encoding="utf-8")
     context.close()
+    # The recorded mode comes from events; the test's declaration must match it.
+    assert declared in NETWORK_MODES, f"{name}: missing or invalid network_mode marker"
+    assert observed == declared, f"{name}: declared {declared}, observed {observed}"
