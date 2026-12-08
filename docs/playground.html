@@ -256,11 +256,10 @@
   <script>
     const API_URL = "http://127.0.0.1:8000/compare";
 
+    // Only rule-supported classifications are shown as determinations.
     const INTERPRETATIONS = {
-      EQUIVALENT: "Phase 1 proxy result: the submitted policy_reference strings are identical, " +
-        "and the submitted decision and authority fields match.",
-      NON_EQUIVALENT: "Phase 1 proxy result: the submitted policy_reference strings are identical, " +
-        "but the submitted decision or authority fields differ.",
+      EQUIVALENT: "An applicable rule supports this determination on a valid shared comparison basis.",
+      NON_EQUIVALENT: "An applicable rule supports this determination on a valid shared comparison basis.",
       FORMALLY_INCOMPARABLE: "An applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement — a structural finding."
     };
 
@@ -268,13 +267,17 @@
       "Required governance evidence is missing, null or empty. No comparison was performed and no " +
       "classification was made. Supply the listed fields and resubmit.";
 
-    const PROXY_CAVEAT =
-      " ADMITTED only means the required fields are present. The governance evidence was not verified, " +
-      "so this is not a verified comparison determination.";
-
     const HUMAN_REVIEW_TEXT =
-      "The policy references differ and the current rule table has no applicable rule. " +
-      "No comparison determination was made, and no reviewer has been assigned. " +
+      "The current rule table has no applicable rule, so no comparison determination was made " +
+      "and no reviewer has been assigned. ADMITTED only means the Phase 1 required-fields check " +
+      "passed; the governance evidence was not verified.";
+
+    const PROXY_IDENTICAL_TEXT =
+      " Phase 1 proxy diagnostic: the submitted policy_reference strings are identical. " +
+      "This is not a finding of equivalence: identical placeholder values produce the same result.";
+
+    const PROXY_DIFFERENT_TEXT =
+      " Phase 1 proxy diagnostic: the submitted policy_reference strings differ. " +
       "This is not a finding that the decisions are incomparable.";
 
     const CLASSIFICATION_CLASSES = {
@@ -348,24 +351,27 @@
       const classification = data.comparability_classification;
       const fractures = Array.isArray(data.fracture_boundary) ? data.fracture_boundary : [];
 
-      if (classification && CLASSIFICATION_CLASSES[classification]) {
+      if (classification && CLASSIFICATION_CLASSES[classification] &&
+          data.determination_basis === "BASIS_RULE") {
         let interpretation = INTERPRETATIONS[classification];
-        let label = "Comparison determination";
-        if (data.determination_basis === "PHASE1_POLICY_REFERENCE_PROXY") {
-          label = "Phase 1 proxy result — not verified";
-          interpretation += PROXY_CAVEAT;
-        }
         if (data.basis_rule_id) {
           interpretation += " (rule: " + data.basis_rule_id + ")";
         }
-        render(label, classification,
+        render("Comparison determination", classification,
           CLASSIFICATION_CLASSES[classification], fractures, interpretation);
         return;
       }
 
       if (data.routing === "HUMAN_REVIEW_REQUIRED") {
+        let interpretation = HUMAN_REVIEW_TEXT;
+        const proxy = data.proxy_check;
+        if (proxy && proxy.policy_reference_identical === true) {
+          interpretation += PROXY_IDENTICAL_TEXT;
+        } else if (proxy && proxy.policy_reference_identical === false) {
+          interpretation += PROXY_DIFFERENT_TEXT;
+        }
         render("Routing — no comparison determination", "HUMAN_REVIEW_REQUIRED",
-          "human-review", fractures, HUMAN_REVIEW_TEXT);
+          "human-review", fractures, interpretation);
         return;
       }
 

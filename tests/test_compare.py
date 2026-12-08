@@ -10,6 +10,9 @@ Written against the confirmed semantics, not against prior behavior:
   FORMALLY_INCOMPARABLE. Without an applicable rule there is no
   determination and the pair is routed to HUMAN_REVIEW_REQUIRED.
 - FORMALLY_INCOMPARABLE requires an explicit applicable rule.
+- The Phase 1 policy_reference proxy never sets a classification. Identical
+  references and matching hashes (even of placeholder values) are reported
+  as proxy diagnostics and routed to HUMAN_REVIEW_REQUIRED.
 - Determination (classification) and routing are separate dimensions.
 """
 
@@ -50,53 +53,107 @@ def _post(payload):
     return client.post("/compare", json=payload)
 
 
+# --- Identical references: proxy diagnostics only, never a classification ---
+
+
 def _assert_dimension_invariants(data):
-    # No classification without admission.
     if data["admission_status"] == "NOT_ADMITTED":
         assert data["comparability_classification"] is None
+        assert data["routing"] is None
+        assert data["proxy_check"] is None
+        assert data["replayable"] is None
         assert data["missing_evidence"]
-    # A routed-to-review result carries no formal determination.
-    if data["routing"] == "HUMAN_REVIEW_REQUIRED":
-        assert data["comparability_classification"] is None
-    # FORMALLY_INCOMPARABLE always cites the rule that supports it.
-    if data["comparability_classification"] == "FORMALLY_INCOMPARABLE":
+    else:
+        assert data["missing_evidence"] == []
+        assert data["replayable"] is True
+        assert data["proxy_check"]["method"] == "PHASE1_POLICY_REFERENCE_PROXY"
+        # Exactly one of: rule-supported classification, or human review.
+        assert (data["comparability_classification"] is None) == (
+            data["routing"] == "HUMAN_REVIEW_REQUIRED"
+        )
+    # The proxy never produces EQUIVALENT / NON_EQUIVALENT.
+    assert data["comparability_classification"] not in ("EQUIVALENT", "NON_EQUIVALENT")
+    if data["comparability_classification"] is not None:
+        assert data["determination_basis"] == "BASIS_RULE"
         assert data["basis_rule_id"]
+    else:
+        assert data["determination_basis"] is None
+    assert data["admission_basis"] == "PHASE1_REQUIRED_FIELDS_CHECK"
 
 
-# --- Positive cases: shared basis under the Phase 1 proxy -------------------
-
-
-def test_same_reference_same_conditions_is_equivalent():
+def test_identical_inputs_route_to_review_with_proxy_match():
     data = _post({"runtime_a": _runtime(), "runtime_b": _runtime()}).json()
     assert data["admission_status"] == "ADMITTED"
-    assert data["comparability_classification"] == "EQUIVALENT"
-    assert data["routing"] is None
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
+    assert data["proxy_check"]["policy_reference_identical"] is True
+    assert data["canonical_equivalent"] is True
+    assert data["governance_equivalent"] is True
     assert data["fracture_boundary"] == []
     _assert_dimension_invariants(data)
 
 
-def test_same_reference_different_decision_is_non_equivalent():
-    b = _runtime(decision={"intent": "deploy_ai_system", "target": "other"})
-    data = _post({"runtime_a": _runtime(), "runtime_b": b}).json()
-    assert data["comparability_classification"] == "NON_EQUIVALENT"
-    assert "decision_object_divergence" in data["fracture_boundary"]
-    assert data["routing"] is None
+@pytest.mark.parametrize(
+    "runtime_b,diagnostic",
+    [
+        (lambda: _runtime(decision={"intent": "deploy_ai_system", "target": "other"}),
+         "decision_object_divergence"),
+        (lambda: _runtime(execution_context="pilot"), "authority_assumption_divergence"),
+        (lambda: _runtime(admissibility_scope="clinical-oversight"),
+         "acceptance_context_mismatch"),
+    ],
+)
+def test_same_reference_divergence_is_diagnostic_not_classification(runtime_b, diagnostic):
+    data = _post({"runtime_a": _runtime(), "runtime_b": runtime_b()}).json()
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
+    assert data["proxy_check"]["policy_reference_identical"] is True
+    assert diagnostic in data["fracture_boundary"]
     _assert_dimension_invariants(data)
 
 
-def test_same_reference_different_authority_context_is_non_equivalent():
-    b = _runtime(execution_context="pilot")
-    data = _post({"runtime_a": _runtime(), "runtime_b": b}).json()
-    assert data["comparability_classification"] == "NON_EQUIVALENT"
-    assert "authority_assumption_divergence" in data["fracture_boundary"]
+@pytest.mark.parametrize(
+    "runtime",
+    [
+        # Review counter-example 1: placeholder decision objects.
+        {
+            "decision": {"unrelated": True},
+            "authority_context": {
+                "authority_domain": "Ministry-A",
+                "policy_reference": "Framework-v1",
+                "execution_context": "deploy",
+            },
+        },
+        # Review counter-example 2: placeholder governance fields.
+        {
+            "decision": {"intent": "deploy_ai_system", "target": "triage_module"},
+            "authority_context": {
+                "authority_domain": "x",
+                "policy_reference": "x",
+                "execution_context": "x",
+            },
+        },
+    ],
+)
+def test_placeholder_inputs_are_never_classified_equivalent(runtime):
+    data = _post({"runtime_a": runtime, "runtime_b": copy.deepcopy(runtime)}).json()
+    assert data["admission_status"] == "ADMITTED"
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
     _assert_dimension_invariants(data)
 
 
-def test_same_domain_different_scope_reports_acceptance_context_mismatch():
-    b = _runtime(admissibility_scope="clinical-oversight")
-    data = _post({"runtime_a": _runtime(), "runtime_b": b}).json()
-    assert data["comparability_classification"] == "NON_EQUIVALENT"
-    assert "acceptance_context_mismatch" in data["fracture_boundary"]
+def test_reference_named_decision_fields_are_not_compared_by_hash():
+    # Known canonical-hash behavior: top-level decision keys whose names
+    # contain "hash" or "reference" are blanked. The flag can therefore be
+    # true for different values; it is diagnostic only and documented.
+    a = _runtime(decision={"intent": "x", "reference": "A"})
+    b = _runtime(decision={"intent": "x", "reference": "B"})
+    data = _post({"runtime_a": a, "runtime_b": b}).json()
+    assert data["canonical_equivalent"] is True
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
+
 
 
 # --- Different policy_reference: no determination without a rule ------------
@@ -224,13 +281,15 @@ def test_missing_or_empty_decision_is_not_admitted(mutate):
 
 
 def test_admissibility_scope_remains_optional():
+    # Optional field: omitting it on both sides does not block admission.
     a = _runtime()
     b = _runtime()
     del a["authority_context"]["admissibility_scope"]
     del b["authority_context"]["admissibility_scope"]
     data = _post({"runtime_a": a, "runtime_b": b}).json()
     assert data["admission_status"] == "ADMITTED"
-    assert data["comparability_classification"] == "EQUIVALENT"
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
 
 
 # --- Format errors stay format errors (HTTP 422, not NOT_ADMITTED) ----------
@@ -271,33 +330,7 @@ def test_same_input_same_output():
     assert first == second
 
 
-# --- Phase 1 proxy nature of EQUIVALENT / NON_EQUIVALENT --------------------
-
-
-def test_unconstituted_inputs_yield_proxy_only_equivalent():
-    # Counter-example from review: decisions with no governance content and
-    # placeholder governance fields. Phase 1 still returns EQUIVALENT, but the
-    # response must state that this is a proxy result on unverified fields.
-    runtime = {
-        "decision": {"unrelated": True},
-        "authority_context": {
-            "authority_domain": "x",
-            "policy_reference": "x",
-            "execution_context": "x",
-        },
-    }
-    data = _post({"runtime_a": runtime, "runtime_b": copy.deepcopy(runtime)}).json()
-    assert data["admission_status"] == "ADMITTED"
-    assert data["admission_basis"] == "REQUIRED_FIELDS_PRESENT"
-    assert data["comparability_classification"] == "EQUIVALENT"
-    assert data["determination_basis"] == "PHASE1_POLICY_REFERENCE_PROXY"
-
-
-def test_non_equivalent_is_also_marked_as_proxy():
-    b = _runtime(execution_context="pilot")
-    data = _post({"runtime_a": _runtime(), "runtime_b": b}).json()
-    assert data["comparability_classification"] == "NON_EQUIVALENT"
-    assert data["determination_basis"] == "PHASE1_POLICY_REFERENCE_PROXY"
+# --- Determination basis ---------------------------------------------------
 
 
 def test_rule_based_result_is_marked_as_rule(monkeypatch):
@@ -310,20 +343,6 @@ def test_rule_based_result_is_marked_as_rule(monkeypatch):
         }
     ).json()
     assert data["determination_basis"] == "BASIS_RULE"
-
-
-def test_human_review_has_no_determination_basis_but_may_report_hash_match():
-    # Same decision, different references: hash comparison of the submitted
-    # decision objects can be true while no classification is made.
-    data = _post(
-        {
-            "runtime_a": _runtime(policy_reference="Standard-A-2025"),
-            "runtime_b": _runtime(policy_reference="Standard-A-2026"),
-        }
-    ).json()
-    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
-    assert data["determination_basis"] is None
-    assert data["canonical_equivalent"] is True
 
 
 # --- Null vs wrong type boundary ---------------------------------------------
@@ -385,22 +404,65 @@ def test_null_runtime_is_format_error():
 # --- Response contract --------------------------------------------------------
 
 
-def test_openapi_declares_compare_response_model():
+def test_human_review_after_reference_mismatch_may_report_hash_match():
+    data = _post(
+        {
+            "runtime_a": _runtime(policy_reference="Standard-A-2025"),
+            "runtime_b": _runtime(policy_reference="Standard-A-2026"),
+        }
+    ).json()
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
+    assert data["proxy_check"]["policy_reference_identical"] is False
+    assert data["canonical_equivalent"] is True
+    _assert_dimension_invariants(data)
+
+
+def _resolve(schema, node):
+    if "$ref" in node:
+        return schema["components"]["schemas"][node["$ref"].split("/")[-1]]
+    return node
+
+
+def _nullable(prop):
+    return any(opt.get("type") == "null" for opt in prop.get("anyOf", []))
+
+
+def test_openapi_declares_compare_response_contract():
     schema = client.get("/openapi.json").json()
     ok = schema["paths"]["/compare"]["post"]["responses"]["200"]
     ref = ok["content"]["application/json"]["schema"]["$ref"]
     assert ref.endswith("/CompareResponse")
-    props = schema["components"]["schemas"]["CompareResponse"]["properties"]
-    for field in [
-        "admission_status",
-        "admission_basis",
-        "missing_evidence",
+    model = schema["components"]["schemas"]["CompareResponse"]
+    props = model["properties"]
+    from app.routes.compare import CompareResponse
+
+    assert set(model["required"]) == set(CompareResponse.model_fields)
+    nullable = {
         "comparability_classification",
         "determination_basis",
         "routing",
         "basis_rule_id",
-    ]:
-        assert field in props
+        "proxy_check",
+        "canonical_equivalent",
+        "governance_equivalent",
+        "canonical_hash_a",
+        "canonical_hash_b",
+        "boundary_context_hash_a",
+        "boundary_context_hash_b",
+        "replayable",
+    }
+    for name, prop in props.items():
+        assert _nullable(prop) == (name in nullable), name
+    assert props["replayable"].get("deprecated") is True
+    assert props["admission_basis"]["const"] == "PHASE1_REQUIRED_FIELDS_CHECK"
+    classification = next(
+        o for o in props["comparability_classification"]["anyOf"] if o.get("type") != "null"
+    )
+    assert set(classification["enum"]) == {
+        "EQUIVALENT",
+        "NON_EQUIVALENT",
+        "FORMALLY_INCOMPARABLE",
+    }
 
 
 def _all_branch_responses(monkeypatch):
@@ -410,8 +472,8 @@ def _all_branch_responses(monkeypatch):
     del missing["authority_context"]["policy_reference"]
     payloads = {
         "not_admitted": {"runtime_a": missing, "runtime_b": _runtime()},
-        "equivalent": {"runtime_a": _runtime(), "runtime_b": _runtime()},
-        "non_equivalent": {
+        "proxy_match": {"runtime_a": _runtime(), "runtime_b": _runtime()},
+        "proxy_divergence": {
             "runtime_a": _runtime(),
             "runtime_b": _runtime(execution_context="pilot"),
         },
@@ -435,7 +497,13 @@ def test_every_200_branch_matches_response_model(monkeypatch):
     for name, data in responses.items():
         assert set(data) == expected_keys, name
         CompareResponse.model_validate(data)
-        assert data["admission_basis"] == "REQUIRED_FIELDS_PRESENT"
-        assert data["replayable"] is True
         _assert_dimension_invariants(data)
-    assert responses["not_admitted"]["routing"] is None
+    assert responses["not_admitted"]["replayable"] is None
+    assert responses["rule_incomparable"]["comparability_classification"] == (
+        "FORMALLY_INCOMPARABLE"
+    )
+    for name in ("proxy_match", "proxy_divergence", "human_review"):
+        assert responses[name]["comparability_classification"] is None
+        assert responses[name]["routing"] == "HUMAN_REVIEW_REQUIRED"
+
+

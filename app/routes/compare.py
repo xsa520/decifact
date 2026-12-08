@@ -12,28 +12,31 @@ from canonical.schema import AuthorityContext
 router = APIRouter()
 
 
-# Admission (pre-comparison) vs. comparison determination vs. routing are
+# Admission (pre-comparison), comparison determination and routing are
 # kept as separate dimensions:
-#   admission_status            ADMITTED | NOT_ADMITTED
-#   comparability_classification EQUIVALENT | NON_EQUIVALENT |
-#                               FORMALLY_INCOMPARABLE | None (no determination)
-#   routing                     None | HUMAN_REVIEW_REQUIRED
+#   admission_status             ADMITTED | NOT_ADMITTED
+#   comparability_classification None, or a classification supported by an
+#                                explicit BasisRule (Phase 1: only
+#                                FORMALLY_INCOMPARABLE)
+#   routing                      None | HUMAN_REVIEW_REQUIRED
+#
+# The Phase 1 policy_reference proxy is reported separately in proxy_check.
+# It never fills comparability_classification: matching submitted fields
+# (including placeholder values) are not a verified comparison basis.
 #
 # NOT_ADMITTED is a research-semantic outcome returned with HTTP 200 for a
 # well-formed comparison request whose governance evidence is missing.
 # Malformed requests (unparseable JSON, wrong types, missing runtime_a /
 # runtime_b) remain transport/format errors (HTTP 422).
 #
-# ADMITTED here only means the required fields are present and non-empty.
-# It is NOT the README's VERIFIED_CONSTITUTED readiness state: Phase 1 does
-# not verify that the supplied governance evidence is genuine.
+# ADMITTED only means the Phase 1 required-fields check passed. It is NOT
+# the README's VERIFIED_CONSTITUTED readiness state.
 ADMITTED = "ADMITTED"
 NOT_ADMITTED = "NOT_ADMITTED"
 HUMAN_REVIEW_REQUIRED = "HUMAN_REVIEW_REQUIRED"
 
-# What each part of the result actually rests on. These make the Phase 1
-# proxy nature of the result explicit in every response.
-ADMISSION_BASIS = "REQUIRED_FIELDS_PRESENT"
+# Name of the admission check that was run (not its result).
+ADMISSION_CHECK = "PHASE1_REQUIRED_FIELDS_CHECK"
 PHASE1_PROXY = "PHASE1_POLICY_REFERENCE_PROXY"
 BASIS_RULE = "BASIS_RULE"
 
@@ -63,26 +66,44 @@ class CompareRequest(BaseModel):
     runtime_b: RuntimeInput
 
 
+class ProxyCheck(BaseModel):
+    """Diagnostic output of the Phase 1 policy_reference proxy.
+
+    Not a comparison determination and never a classification.
+    """
+
+    method: Literal["PHASE1_POLICY_REFERENCE_PROXY"]
+    policy_reference_identical: bool = Field(
+        description="Exact string equality of the two submitted policy_reference values."
+    )
+
+
 class CompareResponse(BaseModel):
     """Response contract for POST /compare.
 
     Read in this order: admission_status, then routing, then
-    comparability_classification together with determination_basis.
+    comparability_classification with determination_basis. proxy_check is
+    diagnostic only.
     """
 
     admission_status: Literal["ADMITTED", "NOT_ADMITTED"] = Field(
         description=(
-            "ADMITTED only means the required fields are present and "
-            "non-empty (see admission_basis). It is not VERIFIED_CONSTITUTED: "
-            "the supplied governance evidence is not verified."
+            "Result of the admission check named in admission_basis. "
+            "ADMITTED is not VERIFIED_CONSTITUTED: the supplied governance "
+            "evidence is not verified."
         )
     )
-    admission_basis: Literal["REQUIRED_FIELDS_PRESENT"] = Field(
-        description="What admission was checked against. Always field presence in Phase 1."
+    admission_basis: Literal["PHASE1_REQUIRED_FIELDS_CHECK"] = Field(
+        description=(
+            "Name of the admission check that was run, not its result. "
+            "PHASE1_REQUIRED_FIELDS_CHECK: decision must be a non-empty "
+            "object; authority_domain, policy_reference and execution_context "
+            "must be present, non-null and not empty or whitespace-only."
+        )
     )
     missing_evidence: list[str] = Field(
         description=(
-            "Fields that are missing, null or empty. Non-empty only when "
+            "Fields that failed the admission check. Non-empty only when "
             "NOT_ADMITTED; supply these fields and resubmit."
         )
     )
@@ -90,41 +111,45 @@ class CompareResponse(BaseModel):
         Literal["EQUIVALENT", "NON_EQUIVALENT", "FORMALLY_INCOMPARABLE"]
     ] = Field(
         description=(
-            "null when NOT_ADMITTED or when routed to human review. "
-            "Interpret together with determination_basis."
+            "Set only when an explicit applicable rule supports a "
+            "determination (determination_basis BASIS_RULE). Phase 1 rules "
+            "can only produce FORMALLY_INCOMPARABLE and none ship, so in "
+            "Phase 1 this is null: when NOT_ADMITTED, and when routed to "
+            "human review. The proxy never sets it."
         )
     )
-    determination_basis: Optional[
-        Literal["PHASE1_POLICY_REFERENCE_PROXY", "BASIS_RULE"]
-    ] = Field(
-        description=(
-            "PHASE1_POLICY_REFERENCE_PROXY: EQUIVALENT / NON_EQUIVALENT rest "
-            "only on identical submitted policy_reference strings and hash "
-            "comparison of the submitted fields; not a verified Layer 3 "
-            "determination. BASIS_RULE: FORMALLY_INCOMPARABLE from the rule "
-            "in basis_rule_id. null when there is no classification."
-        )
+    determination_basis: Optional[Literal["BASIS_RULE"]] = Field(
+        description="BASIS_RULE when a classification is set; otherwise null."
     )
     routing: Optional[Literal["HUMAN_REVIEW_REQUIRED"]] = Field(
         description=(
-            "HUMAN_REVIEW_REQUIRED when references differ and the current "
-            "rule table has no applicable rule. Does not assign a reviewer. "
-            "null otherwise, including when NOT_ADMITTED."
+            "HUMAN_REVIEW_REQUIRED for every admitted pair without a "
+            "rule-supported classification, whether or not the proxy "
+            "matched: the current rule table has no applicable rule. Does "
+            "not assign a reviewer. null when NOT_ADMITTED or classified."
         )
     )
     basis_rule_id: Optional[str] = Field(
-        description="Rule that supports FORMALLY_INCOMPARABLE; otherwise null."
+        description="Rule that supports the classification; otherwise null."
+    )
+    proxy_check: Optional[ProxyCheck] = Field(
+        description=(
+            "Phase 1 proxy diagnostics. null when NOT_ADMITTED. Not a "
+            "classification."
+        )
     )
     canonical_equivalent: Optional[bool] = Field(
         description=(
-            "Hash comparison of the two submitted decision objects only. "
-            "Can be true even when routed to human review. null when NOT_ADMITTED."
+            "Hash comparison of the two submitted decision objects. Values of "
+            "top-level decision keys whose names contain 'hash' or "
+            "'reference' are blanked before hashing, so differences there "
+            "are not detected. Diagnostic only. null when NOT_ADMITTED."
         )
     )
     governance_equivalent: Optional[bool] = Field(
         description=(
-            "Hash comparison of the submitted authority_context fields only. "
-            "null when NOT_ADMITTED."
+            "Hash comparison of the submitted authority_context fields. "
+            "Diagnostic only. null when NOT_ADMITTED."
         )
     )
     fracture_boundary: list[str] = Field(
@@ -138,11 +163,13 @@ class CompareResponse(BaseModel):
     canonical_hash_b: Optional[str]
     boundary_context_hash_a: Optional[str]
     boundary_context_hash_b: Optional[str]
-    replayable: bool = Field(
+    replayable: Optional[bool] = Field(
+        deprecated=True,
         description=(
-            "Static implementation marker, present in every response "
-            "including NOT_ADMITTED. Does not report that a replay was performed."
-        )
+            "Deprecated static marker kept for compatibility. true on "
+            "admitted responses, null when NOT_ADMITTED. Does not report "
+            "that a replay was performed or is possible."
+        ),
     )
     sovereignty_principle: str
 
@@ -237,19 +264,15 @@ def _build_fracture_boundary(
 
 
 def _classify_comparability(
-    canonical_equivalent: bool,
-    governance_equivalent: bool,
     authority_a: AuthorityContext,
     authority_b: AuthorityContext,
     fracture_boundary: list[str],
 ) -> tuple[Optional[str], list[str], Optional[str], Optional[str]]:
     """Return (classification, fracture_boundary, routing, basis_rule_id).
 
-    Phase 1 proxy: equal policy_reference strings are treated as a shared
-    comparison basis. Different strings do NOT by themselves establish that
-    no valid basis exists, so FORMALLY_INCOMPARABLE is only returned when
-    an explicit BasisRule says so. Otherwise no determination is made and
-    the pair is routed to human review.
+    Only an explicit BasisRule can produce a classification. The Phase 1
+    proxy (identical policy_reference strings plus hash matches) is
+    reported as diagnostics and always routed to human review.
     """
     if not _has_shared_canonical_reference(authority_a, authority_b):
         rule = _find_basis_rule(
@@ -266,10 +289,9 @@ def _classify_comparability(
         # shared basis across different references.
         return None, ["no_shared_canonical_reference"], HUMAN_REVIEW_REQUIRED, None
 
-    if canonical_equivalent and governance_equivalent:
-        return "EQUIVALENT", [], None, None
-
-    return "NON_EQUIVALENT", fracture_boundary, None, None
+    # Identical references: a proxy match on unverified fields, not a
+    # determination.
+    return None, fracture_boundary, HUMAN_REVIEW_REQUIRED, None
 
 
 @router.post("/compare", response_model=CompareResponse)
@@ -280,12 +302,13 @@ def compare(payload: CompareRequest) -> dict:
     if missing:
         return {
             "admission_status": NOT_ADMITTED,
-            "admission_basis": ADMISSION_BASIS,
+            "admission_basis": ADMISSION_CHECK,
             "missing_evidence": missing,
             "comparability_classification": None,
             "determination_basis": None,
             "routing": None,
             "basis_rule_id": None,
+            "proxy_check": None,
             "canonical_equivalent": None,
             "governance_equivalent": None,
             "fracture_boundary": [],
@@ -293,7 +316,7 @@ def compare(payload: CompareRequest) -> dict:
             "canonical_hash_b": None,
             "boundary_context_hash_a": None,
             "boundary_context_hash_b": None,
-            "replayable": True,
+            "replayable": None,
             "sovereignty_principle": SOVEREIGNTY_PRINCIPLE,
         }
 
@@ -327,29 +350,20 @@ def compare(payload: CompareRequest) -> dict:
         fracture_boundary,
         routing,
         basis_rule_id,
-    ) = _classify_comparability(
-        canonical_equivalent,
-        governance_equivalent,
-        ctx_a,
-        ctx_b,
-        internal_fracture_boundary,
-    )
-
-    if comparability_classification == "FORMALLY_INCOMPARABLE":
-        determination_basis = BASIS_RULE
-    elif comparability_classification is not None:
-        determination_basis = PHASE1_PROXY
-    else:
-        determination_basis = None
+    ) = _classify_comparability(ctx_a, ctx_b, internal_fracture_boundary)
 
     return {
         "admission_status": ADMITTED,
-        "admission_basis": ADMISSION_BASIS,
+        "admission_basis": ADMISSION_CHECK,
         "missing_evidence": [],
         "comparability_classification": comparability_classification,
-        "determination_basis": determination_basis,
+        "determination_basis": BASIS_RULE if comparability_classification else None,
         "routing": routing,
         "basis_rule_id": basis_rule_id,
+        "proxy_check": {
+            "method": PHASE1_PROXY,
+            "policy_reference_identical": _has_shared_canonical_reference(ctx_a, ctx_b),
+        },
         "canonical_equivalent": canonical_equivalent,
         "governance_equivalent": governance_equivalent,
         "fracture_boundary": fracture_boundary,

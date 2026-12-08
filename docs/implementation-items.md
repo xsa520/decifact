@@ -162,8 +162,10 @@ an unqualified "minimal semantic set."
 
 **Status:** OBSERVED, NOT PATCHED. Recorded for future implementation.
 
-**Observed** (`app/routes/compare.py`): every `/compare` response
-returns `"replayable": true` unconditionally. The code does not
+**Observed** (`app/routes/compare.py`): every admitted `/compare`
+response returns `"replayable": true` unconditionally. (Since
+2026-12-08 `NOT_ADMITTED` responses return `null`, and the field is
+marked deprecated in OpenAPI; the code-level fix below is still open.) The code does not
 check whether decision-time inputs were preserved, whether a
 versioned policy snapshot exists, whether a replay engine is
 available, whether the authority context can be reconstructed, or
@@ -232,15 +234,17 @@ current executable path does not enforce it.
 
 **Current behavior:**
 
-- `/compare` returns `EQUIVALENT`, `NON_EQUIVALENT`, or
-  `FORMALLY_INCOMPARABLE` (the last only with an applicable rule;
-  none ship in Phase 1), reports `NOT_ADMITTED` when required fields
-  are missing or empty, and otherwise routes different references to
-  `HUMAN_REVIEW_REQUIRED` (added 2026-12-08).
+- `/compare` returns a classification only where an applicable rule
+  supports it (Phase 1: only `FORMALLY_INCOMPARABLE`, and no rules
+  ship). It reports `NOT_ADMITTED` when required fields are missing or
+  empty, and otherwise routes to `HUMAN_REVIEW_REQUIRED` with the
+  Phase 1 proxy reported as diagnostics only (`proxy_check`). Proxy
+  matches are never reported as `EQUIVALENT` (changed 2026-12-08).
 - Shared-reference detection remains the Phase 1 exact
   `policy_reference` equality proxy. This item does not change that
   proxy.
-- `replayable: true` remains a static marker. The implementation does
+- `replayable: true` remains a static marker on admitted responses
+  (`null` on `NOT_ADMITTED`, deprecated). The implementation does
   not perform independent reconstruction or verification.
 - Admission checks field presence only: missing or empty required
   fields (including whitespace-only strings and an empty `decision`)
