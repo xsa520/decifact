@@ -186,6 +186,37 @@
       font-size: 0.9375rem;
     }
 
+    .target {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1.5rem;
+      color: #8b949e;
+      font-size: 0.875rem;
+    }
+
+    .target input {
+      background: #161b22;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 0.35rem 0.5rem;
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      width: 18rem;
+    }
+
+    .target code {
+      color: #c9d1d9;
+    }
+
+    .target-error {
+      color: #f85149;
+      width: 100%;
+      text-align: center;
+    }
+
     footer {
       margin-top: auto;
       padding-top: 2rem;
@@ -209,6 +240,15 @@
     <h1>Decifact Playground</h1>
     <p class="subtitle">Paste two governance objects. Compare. See if they're comparable.</p>
   </header>
+
+  <div class="target">
+    <span>Local API target: <code id="api-target"></code></span>
+    <label for="api-base">Change</label>
+    <input id="api-base" type="text" spellcheck="false" autocomplete="off"
+      aria-describedby="api-target-error" placeholder="http://127.0.0.1:8000">
+    <button id="api-apply" type="button">Use</button>
+    <p id="api-target-error" class="target-error" role="alert"></p>
+  </div>
 
   <div class="panels">
     <div class="panel">
@@ -254,7 +294,50 @@
   </footer>
 
   <script>
-    const API_URL = "http://127.0.0.1:8000/compare";
+    // Local-first (Gate B mode L): the Playground only talks to a Decifact
+    // API on this computer. The target can be changed only to another port
+    // on http://127.0.0.1 or http://localhost; it is never read from the
+    // page URL, so a link cannot send input to another host.
+    const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+    const ALLOWED_API_HOSTS = ["127.0.0.1", "localhost"];
+    let apiBase = DEFAULT_API_BASE;
+
+    // Returns the normalized base URL ("http://host:port") or throws.
+    function validateApiBase(text) {
+      const raw = String(text).trim();
+      let url;
+      try {
+        url = new URL(raw);
+      } catch {
+        throw new Error("Not a valid URL.");
+      }
+      if (url.protocol !== "http:") {
+        throw new Error("Only http:// is allowed for a local API.");
+      }
+      if (url.username || url.password) {
+        throw new Error("User names and passwords are not allowed in the API target.");
+      }
+      if (ALLOWED_API_HOSTS.indexOf(url.hostname) === -1) {
+        throw new Error("Only 127.0.0.1 or localhost are allowed.");
+      }
+      if (url.pathname !== "/" || url.search || url.hash) {
+        throw new Error("Give only http://host:port, without a path, query or fragment.");
+      }
+      // A port must be given explicitly and be in range; URL drops ":80".
+      const portMatch = raw.match(/^http:\/\/[^/:]+:(\d{1,5})\/?$/i);
+      if (!portMatch) {
+        throw new Error("Give an explicit port, e.g. http://127.0.0.1:8000.");
+      }
+      const port = Number(portMatch[1]);
+      if (!(port >= 1 && port <= 65535)) {
+        throw new Error("Port must be between 1 and 65535.");
+      }
+      return "http://" + url.hostname + ":" + port;
+    }
+
+    function compareUrl() {
+      return apiBase + "/compare";
+    }
 
     // Only rule-supported classifications are shown as determinations.
     const INTERPRETATIONS = {
@@ -290,6 +373,27 @@
     const runtimeB = document.getElementById("runtime-b");
     const compareBtn = document.getElementById("compare-btn");
     const resultEl = document.getElementById("result");
+    const apiTargetEl = document.getElementById("api-target");
+    const apiBaseInput = document.getElementById("api-base");
+    const apiApplyBtn = document.getElementById("api-apply");
+    const apiTargetErrorEl = document.getElementById("api-target-error");
+
+    function showTarget() {
+      apiTargetEl.textContent = compareUrl();
+      apiBaseInput.value = apiBase;
+    }
+
+    apiApplyBtn.addEventListener("click", function () {
+      try {
+        apiBase = validateApiBase(apiBaseInput.value);
+        apiTargetErrorEl.textContent = "";
+      } catch (err) {
+        apiTargetErrorEl.textContent = err.message + " Target unchanged: " + compareUrl();
+      }
+      showTarget();
+    });
+
+    showTarget();
 
     function parseRuntime(text, label) {
       try {
@@ -342,6 +446,26 @@
         '<div class="classification ' + cssClass + '">' + escapeHtml(headline) + "</div>" +
         listHtml(items) +
         '<p class="interpretation">' + escapeHtml(interpretation) + "</p>";
+    }
+
+    function networkErrorMessage(target) {
+      return "Could not reach " + target + ". The browser does not report the " +
+        "exact reason. Possible causes: the Decifact API is not running " +
+        "(start it with: uvicorn app.main:app --port 8000); the port is wrong; " +
+        "or the request was blocked by the browser (CORS or local/private " +
+        "network policy). The browser developer console shows the details.";
+    }
+
+    function httpErrorMessage(status, detail) {
+      let kind;
+      if (status >= 400 && status < 500) {
+        kind = "Request rejected by the API";
+      } else if (status >= 500) {
+        kind = "API server error";
+      } else {
+        kind = "Unexpected HTTP status";
+      }
+      return kind + " (HTTP " + status + "): " + detail;
     }
 
     function showResult(data) {
@@ -405,23 +529,41 @@
 
       compareBtn.disabled = true;
 
+      const target = compareUrl();
+      let response;
       try {
-        const response = await fetch(API_URL, {
+        response = await fetch(target, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
+      } catch (err) {
+        // The browser does not tell the page why a request failed, so the
+        // possible causes are listed rather than guessed.
+        showError(networkErrorMessage(target));
+        compareBtn.disabled = false;
+        return;
+      }
+
+      try {
+        const bodyText = await response.text();
 
         if (!response.ok) {
-          const detail = await response.text();
-          showError("Server error (" + response.status + "): " + detail);
+          showError(httpErrorMessage(response.status, bodyText));
           return;
         }
 
-        const data = await response.json();
+        let data;
+        try {
+          data = JSON.parse(bodyText);
+        } catch {
+          showError("The response from " + target + " (HTTP " + response.status +
+            ") is not valid JSON. It may not be a Decifact API.");
+          return;
+        }
         showResult(data);
       } catch (err) {
-        showError("Server not running. Start with: uvicorn app.main:app --reload");
+        showError("The response from " + target + " could not be read.");
       } finally {
         compareBtn.disabled = false;
       }
