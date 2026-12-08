@@ -130,9 +130,11 @@ NETWORK_MODES = ("real", "intercepted", "none")
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "network_mode(mode): expected evidence source for the /compare request: "
-        "real (through Chromium's network stack), intercepted (Playwright route "
-        "fulfilled it), none (no request expected)")
+        "network_mode(mode): expected evidence source for POST /compare: "
+        "real (a POST /compare was observed and no interception was observed "
+        "through the registered Recorder.intercept mechanism), intercepted "
+        "(every POST /compare was fulfilled by Recorder.intercept), none (no "
+        "POST /compare expected). See Recorder for the limits of 'real'.")
 
 
 class Recorder:
@@ -142,6 +144,14 @@ class Recorder:
     request / response / requestfailed / console / pageerror, plus the
     route handler installed by `intercept()`. Nothing here is written from
     a test's expectation.
+
+    Limitation: network_mode="real" means that no interception was observed
+    through the registered Recorder.intercept mechanism. It does not independently prove that no other
+    interception mechanism was active. This classification relies on the current
+    test suite convention that all route interception passes through
+    Recorder.intercept.
+    The same limitation applies to response "source": "network".
+    "none" covers POST /compare only; the page load itself is still recorded.
     """
 
     def __init__(self, page):

@@ -5,10 +5,17 @@ a non-JSON 200; they test the page's handling, not a real server failure.
 B11 uses a real local server that sends no CORS headers.
 
 Every case declares its evidence source with @pytest.mark.network_mode:
-real (the /compare request went through Chromium's network stack),
-intercepted (a Playwright route fulfilled it) or none (no request expected).
-conftest.py derives the mode from recorded events and fails the case when
-it differs from the declaration.
+real (a POST /compare was observed and no interception was observed
+through the registered Recorder.intercept mechanism), intercepted (every
+POST /compare was fulfilled by Recorder.intercept) or none (no POST /compare
+expected). conftest.py derives the mode from recorded events and fails the
+case when it differs from the declaration.
+
+network_mode="real" means that no interception was observed through the
+registered Recorder.intercept mechanism. It does not independently prove that no other
+interception mechanism was active. This classification relies on the current
+test suite convention that all route interception passes through
+Recorder.intercept.
 """
 import json
 import pathlib
