@@ -62,10 +62,12 @@ def _assert_dimension_invariants(data):
         assert data["routing"] is None
         assert data["proxy_check"] is None
         assert data["replayable"] is None
+        assert data["normalization_version"] is None
         assert data["missing_evidence"]
     else:
         assert data["missing_evidence"] == []
         assert data["replayable"] is True
+        assert data["normalization_version"] == "DCN-2"
         assert data["proxy_check"]["method"] == "PHASE1_POLICY_REFERENCE_PROXY"
         # Exactly one of: rule-supported classification, or human review.
         assert (data["comparability_classification"] is None) == (
@@ -143,17 +145,46 @@ def test_placeholder_inputs_are_never_classified_equivalent(runtime):
     _assert_dimension_invariants(data)
 
 
-def test_reference_named_decision_fields_are_not_compared_by_hash():
-    # Known canonical-hash behavior: top-level decision keys whose names
-    # contain "hash" or "reference" are blanked. The flag can therefore be
-    # true for different values; it is diagnostic only and documented.
+def test_reference_named_decision_fields_are_compared_under_dcn2():
+    # Hash Normalization Contract r3: /compare uses DCN-2, which hashes
+    # every decision field as submitted. Keys named *hash* / *reference*
+    # are no longer blanked (that was DCN-1, 96aa6e4 and earlier).
     a = _runtime(decision={"intent": "x", "reference": "A"})
     b = _runtime(decision={"intent": "x", "reference": "B"})
     data = _post({"runtime_a": a, "runtime_b": b}).json()
-    assert data["canonical_equivalent"] is True
+    assert data["normalization_version"] == "DCN-2"
+    assert data["canonical_equivalent"] is False
+    assert data["canonical_hash_a"] != data["canonical_hash_b"]
+    # Hash diagnostics never become a classification.
     assert data["comparability_classification"] is None
     assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
 
+
+@pytest.mark.parametrize(
+    "decision_a,decision_b",
+    [
+        ({"intent": "x", "evidence_hash": "A"}, {"intent": "x", "evidence_hash": "B"}),
+        (
+            {"intent": "x", "evidence": {"evidence_hash": "A"}},
+            {"intent": "x", "evidence": {"evidence_hash": "B"}},
+        ),
+    ],
+)
+def test_evidence_hash_differences_are_detected_top_level_and_nested(decision_a, decision_b):
+    data = _post(
+        {"runtime_a": _runtime(decision=decision_a), "runtime_b": _runtime(decision=decision_b)}
+    ).json()
+    assert data["canonical_equivalent"] is False
+    assert data["comparability_classification"] is None
+
+
+def test_identical_decisions_still_hash_equal_under_dcn2():
+    d = {"intent": "x", "evidence_hash": "A"}
+    data = _post({"runtime_a": _runtime(decision=d), "runtime_b": _runtime(decision=d)}).json()
+    assert data["normalization_version"] == "DCN-2"
+    assert data["canonical_equivalent"] is True
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"
 
 
 # --- Different policy_reference: no determination without a rule ------------
@@ -445,6 +476,7 @@ def test_openapi_declares_compare_response_contract():
         "proxy_check",
         "canonical_equivalent",
         "governance_equivalent",
+        "normalization_version",
         "canonical_hash_a",
         "canonical_hash_b",
         "boundary_context_hash_a",
@@ -507,3 +539,27 @@ def test_every_200_branch_matches_response_model(monkeypatch):
         assert responses[name]["routing"] == "HUMAN_REVIEW_REQUIRED"
 
 
+
+
+# Contract detail (review of cb41d93): /compare does not support version
+# selection; undeclared request fields are ignored and change nothing.
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"normalization_version": "DCN-1"},
+        {"normalization_version": "DCN-1", "boundary_reference_version": "BR-1"},
+        {"normalization_version": "not-a-version"},
+    ],
+)
+def test_compare_ignores_version_fields_in_request(extra):
+    a = _runtime(decision={"intent": "x", "evidence_hash": "A"})
+    b = _runtime(decision={"intent": "x", "evidence_hash": "B"})
+    base = _post({"runtime_a": a, "runtime_b": b})
+    resp = _post({"runtime_a": a, "runtime_b": b, **extra})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data == base.json()
+    assert data["normalization_version"] == "DCN-2"
+    assert data["canonical_equivalent"] is False
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"

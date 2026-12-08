@@ -113,7 +113,15 @@ is not something this implementation currently produces.
 
 ## Item 2 — Define explicit canonical-field inclusion semantics
 
-**Status:** OBSERVED, NOT PATCHED. Recorded for future implementation.
+**Status:** IMPLEMENTED (2026-12-08). Resolved by
+the Hash Normalization Contract r3 / r3-a: DCN-2 uses structural
+separation (every input field hashed, no exclusion list) and BR-2
+(`dcn2.br2.` prefix). The behavior described below is kept, frozen,
+as DCN-1 / BR-1 for explicit historical recompute. See README,
+"Hash Normalization Contract (DCN-2 / BR-2)". The text below is the
+original observation.
+
+**Original status:** OBSERVED, NOT PATCHED. Recorded for future implementation.
 
 **Observed** (`canonical/canonicalize.py`, `compute_canonical_hash`):
 
