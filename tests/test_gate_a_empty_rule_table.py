@@ -12,6 +12,13 @@ table.
 
 Changing any assertion here requires an explicit System Owner activation
 decision under BR-ACT r1 C3; a passing build is not such a decision.
+
+Limits: these are engineering guards against accidental activation, not a
+proof that rules cannot be activated. The static checks see only literal
+assignments, augmented assignments and setattr() calls naming BASIS_RULES
+in app/ and canonical/; dynamic imports, getattr/exec, or changes made
+outside those directories are not detected. The runtime checks cover the
+state reached by importing the application (app.main).
 """
 import ast
 import pathlib
@@ -22,7 +29,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-import app.routes.compare as compare_module
 
 client = TestClient(app)
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -33,10 +39,12 @@ COMPARE_SOURCE = REPO_ROOT / "app" / "routes" / "compare.py"
 
 
 def test_shipped_basis_rules_is_empty_in_a_fresh_interpreter():
-    # A fresh process is immune to monkeypatching by other tests.
+    # A fresh process is immune to monkeypatching by other tests. Import the
+    # application first, so changes made while the app is assembled count.
     out = subprocess.run(
         [sys.executable, "-c",
-         "import app.routes.compare as c; print(repr(c.BASIS_RULES), type(c.BASIS_RULES).__name__)"],
+         "import app.main; import app.routes.compare as c; "
+         "print(repr(c.BASIS_RULES), type(c.BASIS_RULES).__name__)"],
         cwd=REPO_ROOT, capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert out == "() tuple"
@@ -114,7 +122,8 @@ ADMITTED_PAIRS = {
 
 @pytest.mark.parametrize("name", ADMITTED_PAIRS)
 def test_empty_table_admitted_pairs_route_to_human_review(name):
-    assert compare_module.BASIS_RULES == ()
+    # Judged on the /compare HTTP response only (no BASIS_RULES precondition
+    # here), so an activated rule is caught at the API, not by a shortcut.
     a, b = ADMITTED_PAIRS[name]
     for first, second in ((a, b), (b, a)):
         resp = client.post("/compare", json={"runtime_a": first, "runtime_b": second})
