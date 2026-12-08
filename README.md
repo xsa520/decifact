@@ -451,6 +451,13 @@ It exposes whether their decisions match the comparison conditions represented u
 | `POST /canonicalize` | Canonical boundary engine |
 | `POST /compare` | Cross-runtime fracture inspection with comparability classification |
 
+`/verify-equivalence` returns `equivalent: true` when four extracted
+decision fields (`intent`, `target`, `parameters`, `policy_fields`)
+are equal; two empty decisions are therefore `equivalent: true`. This
+is a field match, not the `/compare` classification `EQUIVALENT`: no
+admission check, governing basis, authority context or BasisRule is
+involved, and it is not an authorization to act on either decision.
+
 ---
 
 ## Comparability Classification
@@ -864,34 +871,53 @@ instead of being answered by the proxy.
 
 ```bash
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+uvicorn app.main:app --port 8000
+```
+
+There is no hosted Decifact API; all examples below call a server you
+run on your own computer.
+
+### Playground (local only)
+
+Open `docs/playground.html` in a browser while the API is running. The
+page sends requests only to a local API: `http://127.0.0.1:8000` by
+default, shown on the page as the API target. The target can be changed
+to another port on `http://127.0.0.1` or `http://localhost` only; it is
+never taken from the page URL. If a request fails, the page lists the
+possible causes (API not running, wrong port, or a browser CORS /
+local-network block) because the browser does not report which one
+applied.
+
+Real-browser checks for the Playground are opt-in:
+
+```bash
+pip install playwright
+DECIFACT_BROWSER_TESTS=1 python -m pytest tests/browser -q
 ```
 
 ### Call the API
 
 ```bash
-curl -X POST https://<your-endpoint>/verify-equivalence \
+curl -X POST http://127.0.0.1:8000/verify-equivalence \
   -H "Content-Type: application/json" \
   -d '{
     "decision_a": {
-      "intent": "execute_trade",
-      "target": "AAPL",
+      "intent": "approve_request",
+      "target": "case-42",
       "parameters": {
-        "direction": "buy",
         "size": 100,
         "threshold": 0.8
       },
-      "policy_context": "risk_conservative"
+      "policy_context": "policy-v1"
     },
     "decision_b": {
-      "intent": "execute_trade",
-      "target": "AAPL",
+      "intent": "approve_request",
+      "target": "case-42",
       "parameters": {
-        "direction": "buy",
         "size": 100,
         "threshold": 0.7
       },
-      "policy_context": "risk_conservative"
+      "policy_context": "policy-v1"
     }
   }'
 ```
@@ -906,16 +932,16 @@ curl -X POST https://<your-endpoint>/verify-equivalence \
   "canonical_hash_b": "b7d1e4...",
   "invariant_boundary": {
     "a": {
-      "intent": "execute_trade",
-      "target": "AAPL",
-      "parameters": { "direction": "buy", "size": 100, "threshold": 0.8 },
-      "policy_context": "risk_conservative"
+      "intent": "approve_request",
+      "target": "case-42",
+      "parameters": { "size": 100, "threshold": 0.8 },
+      "policy_context": "policy-v1"
     },
     "b": {
-      "intent": "execute_trade",
-      "target": "AAPL",
-      "parameters": { "direction": "buy", "size": 100, "threshold": 0.7 },
-      "policy_context": "risk_conservative"
+      "intent": "approve_request",
+      "target": "case-42",
+      "parameters": { "size": 100, "threshold": 0.7 },
+      "policy_context": "policy-v1"
     }
   },
   "invariant_boundary_diff": [
@@ -1004,17 +1030,16 @@ The following MUST NOT be used to determine equivalence:
 ```python
 import requests
 
-def check_equivalence(decision_a, decision_b):
+def inspect_field_match(decision_a, decision_b):
+    """Report where two decisions' extracted fields differ (local API)."""
     response = requests.post(
-        "https://<your-endpoint>/verify-equivalence",
-        json={"decision_a": decision_a, "decision_b": decision_b}
+        "http://127.0.0.1:8000/verify-equivalence",
+        json={"decision_a": decision_a, "decision_b": decision_b},
     )
     result = response.json()
-
-    if not result["equivalent"]:
-        print(f"Decisions diverge at: {result['invariant_boundary_diff']}")
-
-    return result["equivalent"]
+    # A field match is information for a reviewer, not an instruction to
+    # act: do not trigger trades or other actions from `equivalent`.
+    return result["invariant_boundary_diff"]
 ```
 
 ---

@@ -75,8 +75,12 @@ The example below runs Scenario A (Hospital Triage) — two independently approv
 
 ```bash
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+uvicorn app.main:app --port 8000
 ```
+
+There is no hosted Decifact API. To try it in a browser, open
+`docs/playground.html` while the API is running; the page only calls a
+local API (`http://127.0.0.1:8000` by default).
 
 ### Call /compare — Hospital Example
 
