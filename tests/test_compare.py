@@ -539,3 +539,27 @@ def test_every_200_branch_matches_response_model(monkeypatch):
         assert responses[name]["routing"] == "HUMAN_REVIEW_REQUIRED"
 
 
+
+
+# Contract detail (review of cb41d93): /compare does not support version
+# selection; undeclared request fields are ignored and change nothing.
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"normalization_version": "DCN-1"},
+        {"normalization_version": "DCN-1", "boundary_reference_version": "BR-1"},
+        {"normalization_version": "not-a-version"},
+    ],
+)
+def test_compare_ignores_version_fields_in_request(extra):
+    a = _runtime(decision={"intent": "x", "evidence_hash": "A"})
+    b = _runtime(decision={"intent": "x", "evidence_hash": "B"})
+    base = _post({"runtime_a": a, "runtime_b": b})
+    resp = _post({"runtime_a": a, "runtime_b": b, **extra})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data == base.json()
+    assert data["normalization_version"] == "DCN-2"
+    assert data["canonical_equivalent"] is False
+    assert data["comparability_classification"] is None
+    assert data["routing"] == "HUMAN_REVIEW_REQUIRED"

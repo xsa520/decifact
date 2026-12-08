@@ -633,7 +633,14 @@ normalization. Three version fields are independent:
 
 Rules:
 
-- Requests without version fields get DCN-2 / BR-2.
+- Requests without version fields get DCN-2 / BR-2. On
+  `/canonicalize`, an explicit `null` for either version field is
+  treated exactly as if the field were omitted.
+- `/compare` does not support version selection: its decision hashes
+  always use DCN-2. Version fields sent to `/compare`, like any other
+  undeclared request field, are ignored and do not change the
+  response; `normalization_version` in the response reports what was
+  used.
 - Recomputing a historical value requires `"normalization_version":
   "DCN-1"`; the response has `legacy: true` and an `integrity_scope`
   note. DCN-1 / BR-1 results are bit-identical to `96aa6e4`.

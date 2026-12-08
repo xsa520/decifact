@@ -63,6 +63,15 @@ class RuntimeInput(BaseModel):
 
 
 class CompareRequest(BaseModel):
+    """/compare request.
+
+    Version selection is not supported: decision hashes always use DCN-2.
+    Fields not declared here (including normalization_version and
+    boundary_reference_version) are ignored, not rejected, and do not
+    change the response; the version used is reported in the response's
+    normalization_version.
+    """
+
     runtime_a: RuntimeInput
     runtime_b: RuntimeInput
 

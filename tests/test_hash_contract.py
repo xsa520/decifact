@@ -323,3 +323,28 @@ def test_openapi_canonicalize_contract():
 @pytest.mark.parametrize("norm", ["DCN-1", "DCN-2"])
 def test_invariant_version_unchanged(norm):
     assert _canonicalize(V1, normalization_version=norm).json()["invariant_version"] == "1.0.0"
+
+
+# Contract detail (review of cb41d93): explicit null == omitted.
+@pytest.mark.parametrize(
+    "versions,expected",
+    [
+        ({"normalization_version": None, "boundary_reference_version": None}, ("DCN-2", "BR-2")),
+        ({"normalization_version": None}, ("DCN-2", "BR-2")),
+        ({"boundary_reference_version": None}, ("DCN-2", "BR-2")),
+        ({"normalization_version": "DCN-1", "boundary_reference_version": None}, ("DCN-1", "BR-1")),
+    ],
+)
+def test_explicit_null_versions_equal_omitted(versions, expected):
+    resp = _canonicalize(V1, **versions)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert (data["normalization_version"], data["boundary_reference_version"]) == expected
+    omitted = {k: v for k, v in versions.items() if v is not None}
+    assert data["boundary_reference"] == _canonicalize(V1, **omitted).json()["boundary_reference"]
+
+
+def test_null_normalization_with_br1_still_rejected():
+    # null means default DCN-2, so BR-1 is still a disallowed pair.
+    resp = _canonicalize(V1, normalization_version=None, boundary_reference_version="BR-1")
+    assert resp.status_code == 422
