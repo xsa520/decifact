@@ -307,8 +307,13 @@
     }
 
     function showError(message) {
+      // Error text can echo user input (e.g. FastAPI 422 details), so it is
+      // always rendered as text, never as HTML.
+      const p = document.createElement("p");
+      p.className = "error";
+      p.textContent = String(message);
       resultEl.classList.remove("hidden");
-      resultEl.innerHTML = '<p class="error">' + message + "</p>";
+      resultEl.replaceChildren(p);
     }
 
     function escapeHtml(value) {

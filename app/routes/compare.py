@@ -195,6 +195,13 @@ class BasisRule:
 NO_VALID_BASIS = "NO_VALID_BASIS"
 
 # Intentionally empty in Phase 1. No comparison rule has been validated.
+#
+# Before adding the first real rule, the matching below must be specified
+# and tested. Today it matches only the unordered pair of submitter-supplied
+# policy_reference strings; authority_domain, execution_context and
+# admissibility_scope do not take part, the first matching rule wins, and
+# duplicate or conflicting rules are not detected. Each rule also needs a
+# defined governing source, authorization, version, scope and unique ID.
 BASIS_RULES: tuple[BasisRule, ...] = ()
 
 
