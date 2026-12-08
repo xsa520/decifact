@@ -36,6 +36,9 @@ Decifact determines:
 - **`NON_EQUIVALENT`**
 - **`FORMALLY_INCOMPARABLE`**
 
+when admitted inputs and an applicable rule support a determination
+(otherwise it reports `NOT_ADMITTED` or routes to
+`HUMAN_REVIEW_REQUIRED`; see Comparability Classification below),
 and returns the classification-driving fracture boundary currently
 preserved by the implementation.
 
@@ -454,7 +457,24 @@ It exposes whether their decisions match the comparison conditions represented u
 Decifact treats comparability as a condition that must be established
 before equivalence can be evaluated.
 
-`/compare` returns one of three classifications:
+`/compare` reports three separate dimensions:
+
+- `admission_status` — `ADMITTED` or `NOT_ADMITTED`. `NOT_ADMITTED`
+  means required governance evidence (decision object,
+  `authority_domain`, `policy_reference`, `execution_context`) is
+  missing or empty; no comparison is performed and
+  `missing_evidence` lists what is absent. In Phase 1, `ADMITTED`
+  only means those fields are present. It is not `VERIFIED_CONSTITUTED`.
+- `comparability_classification` — one of the three classifications
+  below, or `null` when no determination was made.
+- `routing` — `HUMAN_REVIEW_REQUIRED` when the policy references
+  differ and no applicable comparison rule exists, otherwise `null`.
+
+Malformed requests (unparseable JSON, wrong types, missing
+`runtime_a` / `runtime_b`) are format errors (HTTP 422), not
+`NOT_ADMITTED`.
+
+When a determination is made, it is one of three classifications:
 
 **`EQUIVALENT`**
 A shared comparison basis exists and governance conditions are identical.
@@ -464,12 +484,15 @@ A shared comparison basis exists, but governance conditions differ.
 The comparison is valid; the result is disagreement.
 
 **`FORMALLY_INCOMPARABLE`**
-The current implementation did not detect a shared comparison basis
-under its Phase 1 `policy_reference` equality proxy.
-This is a valid result within the implemented evaluation model. It
-does not prove that no translation or comparison basis could be
-established by a broader mechanism.
+Both judgments are admitted, and an explicit applicable comparison
+rule establishes that no valid comparison basis exists. The response
+cites the rule in `basis_rule_id`.
 This is a first-class result, not an error condition.
+
+Different `policy_reference` strings alone do not establish
+`FORMALLY_INCOMPARABLE`. Phase 1 ships with no such rules, so in
+Phase 1 a pair with different references receives no classification
+and is routed to `HUMAN_REVIEW_REQUIRED`.
 
 > Two systems can each have valid governance records and still be
 > operating on incommensurable decision logic. That is not a
@@ -477,9 +500,9 @@ This is a first-class result, not an error condition.
 
 The current Phase 1 implementation uses `policy_reference`
 equality as a proxy for shared canonical reference detection. This
-proxy is intentionally conservative and may classify some
-translatable governance frameworks as formally incomparable under
-this proxy.
+proxy is intentionally conservative: when it does not detect a
+shared reference, the implementation makes no determination and
+routes the pair to human review rather than classifying it.
 
 Guardian V0.3 examines constitutional conditions and prohibitions
 surrounding cross-domain acceptance. Decifact does not implement
@@ -652,26 +675,28 @@ The question is:
 > Was anyone checking whether these two "valid" decisions could ever be placed on the same basis to begin with?
 
 When the current `policy_reference`-equality proxy does not establish
-a shared canonical reference, Decifact returns:
+a shared canonical reference and no applicable comparison rule
+exists, Decifact returns:
 
 ```json
 {
-  "comparability_classification": "FORMALLY_INCOMPARABLE",
+  "admission_status": "ADMITTED",
+  "comparability_classification": null,
+  "routing": "HUMAN_REVIEW_REQUIRED",
   "fracture_boundary": [
     "no_shared_canonical_reference"
   ]
 }
 ```
 
-This is a first-class governance finding.
-
-The result does not indicate failure, disagreement, or policy violation.
+This is not a classification. It does not indicate failure,
+disagreement, policy violation, or incomparability.
 
 It indicates that the current `policy_reference`-equality proxy did
-not find these systems on the same comparison basis, without one
-jurisdiction inheriting the authority assumptions of the other. It
-does not rule out a translation mechanism a broader implementation
-could establish.
+not find these systems on the same comparison basis, and that no
+applicable rule exists to decide whether a valid basis exists. The
+question is routed to human review instead of being answered by the
+proxy.
 
 ---
 
@@ -757,14 +782,18 @@ curl -X POST https://<your-endpoint>/verify-equivalence \
 }
 ```
 
-### Response — Formally Incomparable (Cross-Jurisdiction Example)
+### Response — Human Review Required (Cross-Jurisdiction Example)
 
 Two independently governed ministries, each with valid governance
 records but operating under different policy foundations:
 
 ```json
 {
-  "comparability_classification": "FORMALLY_INCOMPARABLE",
+  "admission_status": "ADMITTED",
+  "missing_evidence": [],
+  "comparability_classification": null,
+  "routing": "HUMAN_REVIEW_REQUIRED",
+  "basis_rule_id": null,
   "canonical_equivalent": false,
   "governance_equivalent": false,
   "fracture_boundary": [
@@ -779,11 +808,11 @@ records but operating under different policy foundations:
 }
 ```
 
-`FORMALLY_INCOMPARABLE` means: under the current
-`policy_reference`-equality proxy, these systems were not placed on
-the same comparison reference without one jurisdiction inheriting
-the other's authority assumptions. The finding is structural,
-not a disagreement about outcomes.
+No comparison determination is made: under the current
+`policy_reference`-equality proxy these systems were not placed on
+the same comparison reference, and no applicable rule establishes
+whether a valid basis exists. `FORMALLY_INCOMPARABLE` would require
+such a rule.
 
 The `replayable` field is a static implementation marker. It does
 not report that an actual replay was performed, or that all

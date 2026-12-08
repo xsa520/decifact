@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+from typing import Optional
+
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -9,14 +12,95 @@ from canonical.schema import AuthorityContext
 router = APIRouter()
 
 
+# Admission (pre-comparison) vs. comparison determination vs. routing are
+# kept as separate dimensions:
+#   admission_status            ADMITTED | NOT_ADMITTED
+#   comparability_classification EQUIVALENT | NON_EQUIVALENT |
+#                               FORMALLY_INCOMPARABLE | None (no determination)
+#   routing                     None | HUMAN_REVIEW_REQUIRED
+#
+# NOT_ADMITTED is a research-semantic outcome returned with HTTP 200 for a
+# well-formed comparison request whose governance evidence is missing.
+# Malformed requests (unparseable JSON, wrong types, missing runtime_a /
+# runtime_b) remain transport/format errors (HTTP 422).
+#
+# ADMITTED here only means the required fields are present and non-empty.
+# It is NOT the README's VERIFIED_CONSTITUTED readiness state: Phase 1 does
+# not verify that the supplied governance evidence is genuine.
+ADMITTED = "ADMITTED"
+NOT_ADMITTED = "NOT_ADMITTED"
+HUMAN_REVIEW_REQUIRED = "HUMAN_REVIEW_REQUIRED"
+
+REQUIRED_AUTHORITY_FIELDS = (
+    "authority_domain",
+    "policy_reference",
+    "execution_context",
+)
+
+
+class CompareAuthorityContext(BaseModel):
+    # Fields are optional at the transport layer so that missing governance
+    # evidence can be reported as NOT_ADMITTED instead of a 422.
+    authority_domain: Optional[str] = None
+    policy_reference: Optional[str] = None
+    execution_context: Optional[str] = None
+    admissibility_scope: Optional[str] = None
+
+
 class RuntimeInput(BaseModel):
-    decision: dict
-    authority_context: AuthorityContext
+    decision: Optional[dict] = None
+    authority_context: Optional[CompareAuthorityContext] = None
 
 
 class CompareRequest(BaseModel):
     runtime_a: RuntimeInput
     runtime_b: RuntimeInput
+
+
+@dataclass(frozen=True)
+class BasisRule:
+    """An explicit, governed rule about two different policy references.
+
+    Phase 1 ships with no rules. A rule is the only way a pair of
+    different policy references can reach a formal determination; without
+    one, the pair is routed to human review. Currently the only supported
+    outcome is NO_VALID_BASIS (-> FORMALLY_INCOMPARABLE). Rules that
+    establish a shared basis across different references (reference
+    translation) are Phase 2 work and are not supported here.
+    """
+
+    rule_id: str
+    reference_a: str
+    reference_b: str
+    outcome: str  # "NO_VALID_BASIS"
+
+
+NO_VALID_BASIS = "NO_VALID_BASIS"
+
+# Intentionally empty in Phase 1. No comparison rule has been validated.
+BASIS_RULES: tuple[BasisRule, ...] = ()
+
+
+def _find_basis_rule(reference_a: str, reference_b: str) -> Optional[BasisRule]:
+    for rule in BASIS_RULES:
+        if {rule.reference_a, rule.reference_b} == {reference_a, reference_b}:
+            return rule
+    return None
+
+
+def _missing_evidence(label: str, runtime: RuntimeInput) -> list[str]:
+    missing: list[str] = []
+    if not runtime.decision:
+        missing.append(f"{label}.decision")
+    ctx = runtime.authority_context
+    if ctx is None:
+        missing.append(f"{label}.authority_context")
+        return missing
+    for field in REQUIRED_AUTHORITY_FIELDS:
+        value = getattr(ctx, field)
+        if value is None or not value.strip():
+            missing.append(f"{label}.authority_context.{field}")
+    return missing
 
 
 def _has_shared_canonical_reference(
@@ -66,28 +150,67 @@ def _classify_comparability(
     authority_a: AuthorityContext,
     authority_b: AuthorityContext,
     fracture_boundary: list[str],
-) -> tuple[str, list[str]]:
-    # Phase 1: classification based on policy_reference proxy.
-    # FORMALLY_INCOMPARABLE: no shared canonical reference detected.
-    # REQUIRES_REFERENCE_TRANSLATION: reserved for Phase 2 when
-    #   translation path detection is implemented.
-    # TODO: extend to REQUIRES_REFERENCE_TRANSLATION in Phase 2.
+) -> tuple[Optional[str], list[str], Optional[str], Optional[str]]:
+    """Return (classification, fracture_boundary, routing, basis_rule_id).
+
+    Phase 1 proxy: equal policy_reference strings are treated as a shared
+    comparison basis. Different strings do NOT by themselves establish that
+    no valid basis exists, so FORMALLY_INCOMPARABLE is only returned when
+    an explicit BasisRule says so. Otherwise no determination is made and
+    the pair is routed to human review.
+    """
     if not _has_shared_canonical_reference(authority_a, authority_b):
-        return "FORMALLY_INCOMPARABLE", ["no_shared_canonical_reference"]
+        rule = _find_basis_rule(
+            authority_a.policy_reference, authority_b.policy_reference
+        )
+        if rule is not None and rule.outcome == NO_VALID_BASIS:
+            return (
+                "FORMALLY_INCOMPARABLE",
+                ["no_shared_canonical_reference"],
+                None,
+                rule.rule_id,
+            )
+        # TODO (Phase 2): reference-translation rules that establish a
+        # shared basis across different references.
+        return None, ["no_shared_canonical_reference"], HUMAN_REVIEW_REQUIRED, None
 
     if canonical_equivalent and governance_equivalent:
-        return "EQUIVALENT", []
+        return "EQUIVALENT", [], None, None
 
-    return "NON_EQUIVALENT", fracture_boundary
+    return "NON_EQUIVALENT", fracture_boundary, None, None
 
 
 @router.post("/compare")
 def compare(payload: CompareRequest) -> dict:
+    missing = _missing_evidence("runtime_a", payload.runtime_a) + _missing_evidence(
+        "runtime_b", payload.runtime_b
+    )
+    if missing:
+        return {
+            "admission_status": NOT_ADMITTED,
+            "missing_evidence": missing,
+            "comparability_classification": None,
+            "routing": None,
+            "basis_rule_id": None,
+            "canonical_equivalent": None,
+            "governance_equivalent": None,
+            "fracture_boundary": [],
+            "canonical_hash_a": None,
+            "canonical_hash_b": None,
+            "boundary_context_hash_a": None,
+            "boundary_context_hash_b": None,
+            "replayable": True,
+            "sovereignty_principle": SOVEREIGNTY_PRINCIPLE,
+        }
+
+    ctx_a = AuthorityContext(**payload.runtime_a.authority_context.dict())
+    ctx_b = AuthorityContext(**payload.runtime_b.authority_context.dict())
+
     canonical_hash_a = compute_canonical_hash(payload.runtime_a.decision)
     canonical_hash_b = compute_canonical_hash(payload.runtime_b.decision)
 
-    authority_a = payload.runtime_a.authority_context.dict()
-    authority_b = payload.runtime_b.authority_context.dict()
+    authority_a = ctx_a.dict()
+    authority_b = ctx_b.dict()
     boundary_context_hash_a = compute_boundary_context_hash(authority_a)
     boundary_context_hash_b = compute_boundary_context_hash(authority_b)
 
@@ -101,20 +224,29 @@ def compare(payload: CompareRequest) -> dict:
         canonical_hash_b,
         boundary_context_hash_a,
         boundary_context_hash_b,
-        payload.runtime_a.authority_context,
-        payload.runtime_b.authority_context,
+        ctx_a,
+        ctx_b,
     )
 
-    comparability_classification, fracture_boundary = _classify_comparability(
+    (
+        comparability_classification,
+        fracture_boundary,
+        routing,
+        basis_rule_id,
+    ) = _classify_comparability(
         canonical_equivalent,
         governance_equivalent,
-        payload.runtime_a.authority_context,
-        payload.runtime_b.authority_context,
+        ctx_a,
+        ctx_b,
         internal_fracture_boundary,
     )
 
     return {
+        "admission_status": ADMITTED,
+        "missing_evidence": [],
         "comparability_classification": comparability_classification,
+        "routing": routing,
+        "basis_rule_id": basis_rule_id,
         "canonical_equivalent": canonical_equivalent,
         "governance_equivalent": governance_equivalent,
         "fracture_boundary": fracture_boundary,

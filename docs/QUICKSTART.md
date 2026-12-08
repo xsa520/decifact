@@ -34,16 +34,23 @@ Is this a disagreement — or an incomparability?
 |---|---|
 | EQUIVALENT | Shared comparison basis exists. Governance conditions are identical. |
 | NON_EQUIVALENT | Shared comparison basis exists. Conditions differ. Valid disagreement. |
-| FORMALLY_INCOMPARABLE | No shared comparison basis detected. Not a disagreement. A structural finding. |
+| FORMALLY_INCOMPARABLE | Both judgments admitted, and an applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement. A structural finding. |
 
 > FORMALLY_INCOMPARABLE is not an error. It is a first-class governance result.
+
+Two other outcomes are not classifications:
+
+| Outcome | Meaning |
+|---|---|
+| NOT_ADMITTED | Required governance evidence is missing or empty. No comparison is performed; `missing_evidence` lists what is absent. |
+| HUMAN_REVIEW_REQUIRED (routing) | Policy references differ and no applicable comparison rule exists. No classification is made. This is not a finding of incomparability. |
 
 > **Current implementation note**
 >
 > Shared-reference detection currently uses exact `policy_reference`
-> equality as a Phase 1 proxy. A `FORMALLY_INCOMPARABLE` result
-> therefore means no shared basis was detected under that proxy; it
-> does not rule out a separately governed translation mechanism.
+> equality as a Phase 1 proxy. Different references alone never
+> produce `FORMALLY_INCOMPARABLE`; Phase 1 ships with no comparison
+> rules, so such pairs are routed to `HUMAN_REVIEW_REQUIRED`.
 >
 > Classification result ≠ permission to rely or execute.
 
@@ -87,7 +94,7 @@ authority_context.admissibility_scope = "clinical-oversight"
 ### Expected response
 
 ```json
-{"comparability_classification":"FORMALLY_INCOMPARABLE","fracture_boundary":["no_shared_canonical_reference"],"replayable":true}
+{"admission_status":"ADMITTED","comparability_classification":null,"routing":"HUMAN_REVIEW_REQUIRED","fracture_boundary":["no_shared_canonical_reference"],"replayable":true}
 ```
 
 > **Replayability note**
@@ -114,7 +121,7 @@ comparable.
 ## 5. Three Endpoints
 
 `POST /canonicalize` — Extract canonical invariants from a governance object
-`POST /compare` — Classify two governance decisions: EQUIVALENT, NON_EQUIVALENT, or FORMALLY_INCOMPARABLE
+`POST /compare` — Classify two governance decisions: EQUIVALENT, NON_EQUIVALENT, or FORMALLY_INCOMPARABLE (or report NOT_ADMITTED / route to HUMAN_REVIEW_REQUIRED)
 `POST /verify-equivalence` — Verify whether two governance decisions share the same invariant boundary
 
 ## 6. What Decifact Does NOT Do

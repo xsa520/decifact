@@ -145,6 +145,18 @@
       color: #f85149;
     }
 
+    .classification.not-admitted,
+    .classification.human-review {
+      color: #8b949e;
+    }
+
+    .dimension-label {
+      color: #8b949e;
+      font-size: 0.8125rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
     .interpretation {
       color: #8b949e;
       font-size: 1rem;
@@ -247,8 +259,15 @@
     const INTERPRETATIONS = {
       EQUIVALENT: "These decisions share the same governance foundation.",
       NON_EQUIVALENT: "Same governance basis. Conditions differ.",
-      FORMALLY_INCOMPARABLE: "No shared comparison basis. Not a disagreement — a structural finding."
+      FORMALLY_INCOMPARABLE: "An applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement — a structural finding."
     };
+
+    const NOT_ADMITTED_TEXT =
+      "Required governance evidence is missing. No comparison was performed and no classification was made.";
+
+    const HUMAN_REVIEW_TEXT =
+      "The policy references differ and no applicable comparison rule exists. " +
+      "No comparison determination was made. This is not a finding that the decisions are incomparable.";
 
     const CLASSIFICATION_CLASSES = {
       EQUIVALENT: "equivalent",
@@ -281,26 +300,63 @@
       resultEl.innerHTML = '<p class="error">' + message + "</p>";
     }
 
-    function showResult(data) {
-      const classification = data.comparability_classification || "UNKNOWN";
-      const cssClass = CLASSIFICATION_CLASSES[classification] || "";
-      const interpretation = INTERPRETATIONS[classification] || "";
-      const fractures = Array.isArray(data.fracture_boundary) ? data.fracture_boundary : [];
+    function escapeHtml(value) {
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
 
-      let fractureHtml = "";
-      if (fractures.length > 0) {
-        fractureHtml = "<ul class=\"fracture-list\">" +
-          fractures.map(function (item) {
-            return "<li>" + item + "</li>";
-          }).join("") +
-          "</ul>";
+    function listHtml(items) {
+      if (!items || items.length === 0) {
+        return "";
       }
+      return "<ul class=\"fracture-list\">" +
+        items.map(function (item) {
+          return "<li>" + escapeHtml(item) + "</li>";
+        }).join("") +
+        "</ul>";
+    }
 
+    function render(label, headline, cssClass, items, interpretation) {
       resultEl.classList.remove("hidden");
       resultEl.innerHTML =
-        '<div class="classification ' + cssClass + '">' + classification + "</div>" +
-        fractureHtml +
-        '<p class="interpretation">' + interpretation + "</p>";
+        '<p class="dimension-label">' + escapeHtml(label) + "</p>" +
+        '<div class="classification ' + cssClass + '">' + escapeHtml(headline) + "</div>" +
+        listHtml(items) +
+        '<p class="interpretation">' + escapeHtml(interpretation) + "</p>";
+    }
+
+    function showResult(data) {
+      // Admission, determination and routing are separate dimensions.
+      if (data.admission_status === "NOT_ADMITTED") {
+        render("Admission", "NOT_ADMITTED", "not-admitted",
+          Array.isArray(data.missing_evidence) ? data.missing_evidence : [],
+          NOT_ADMITTED_TEXT);
+        return;
+      }
+
+      const classification = data.comparability_classification;
+      const fractures = Array.isArray(data.fracture_boundary) ? data.fracture_boundary : [];
+
+      if (classification && CLASSIFICATION_CLASSES[classification]) {
+        let interpretation = INTERPRETATIONS[classification];
+        if (data.basis_rule_id) {
+          interpretation += " (rule: " + data.basis_rule_id + ")";
+        }
+        render("Comparison determination", classification,
+          CLASSIFICATION_CLASSES[classification], fractures, interpretation);
+        return;
+      }
+
+      if (data.routing === "HUMAN_REVIEW_REQUIRED") {
+        render("Routing — no comparison determination", "HUMAN_REVIEW_REQUIRED",
+          "human-review", fractures, HUMAN_REVIEW_TEXT);
+        return;
+      }
+
+      showError("Unrecognized response from server.");
     }
 
     compareBtn.addEventListener("click", async function () {
