@@ -449,7 +449,7 @@ It exposes whether their decisions match the comparison conditions represented u
 |----------|----------|
 | `POST /verify-equivalence` | Compares invariants extracted from two submitted decision objects. Does not apply `/compare` admission, routing or rules |
 | `POST /canonicalize` | Canonical boundary engine |
-| `POST /compare` | Cross-runtime fracture inspection with comparability classification |
+| `POST /compare` | Admission check, Phase 1 proxy diagnostics and human-review routing. Ships with an empty rule table, so it returns no comparability classification |
 
 `/verify-equivalence` returns `equivalent: true` when four extracted
 decision fields (`intent`, `target`, `parameters`, `policy_fields`)
@@ -1046,12 +1046,15 @@ def inspect_field_match(decision_a, decision_b):
 
 ## Scope
 
-Decifact evaluates **comparability** and **equivalence** (Guardian v0.2).
+Decifact is designed to evaluate **comparability** and **equivalence** (Guardian v0.2).
+In Phase 1, no comparison rules ship, so neither determination is produced:
+`/compare` checks admission, reports proxy diagnostics and routes admitted
+pairs to `HUMAN_REVIEW_REQUIRED`.
 
 | Concern | Scope |
 |---------|-------|
-| Comparability classification | ✅ This engine |
-| Decision equivalence | ✅ This engine |
+| Comparability classification | ⏳ This engine's intended scope; not produced in Phase 1 (no rules ship) |
+| Decision equivalence | ⏳ This engine's intended scope; not produced in Phase 1 (`/verify-equivalence` is a field match, not this determination) |
 | Reliance authority / acceptance | ❌ Separate governance responsibility |
 | Execution correctness | ❌ Out of scope |
 | Identity validation | ❌ Out of scope |
