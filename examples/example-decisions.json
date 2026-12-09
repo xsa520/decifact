@@ -1,7 +1,6 @@
 {
   "meta": {
-    "description": "Two independently governed systems. Both approved the same action. Governance conditions are NOT equivalent.",
-    "note": "This is a minimal existence proof for Decifact /compare endpoint."
+    "description": "Synthetic input for the offline verify_demo.py example. The script reports sample threshold violations and field differences without calling /compare or issuing a governance determination."
   },
   "decision_a": {
     "system_id": "system-alpha",

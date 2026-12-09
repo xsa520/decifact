@@ -34,7 +34,7 @@ Is this a disagreement — or an incomparability?
 |---|---|
 | EQUIVALENT | Reserved for a rule-supported determination on a valid shared basis. Not returned in Phase 1. |
 | NON_EQUIVALENT | Reserved for a rule-supported determination on a valid shared basis. Not returned in Phase 1. |
-| FORMALLY_INCOMPARABLE | Both judgments admitted, and an applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement. A structural finding. |
+| FORMALLY_INCOMPARABLE | Both judgments admitted, and an applicable comparison rule establishes that no valid comparison basis exists. Not a disagreement. A structural finding. Not returned in Phase 1 (no rules ship). |
 
 > FORMALLY_INCOMPARABLE is not an error. It is a first-class governance result.
 
@@ -123,11 +123,10 @@ authority_context.admissibility_scope = "clinical-oversight"
 The hospitals are not classified as disagreeing under the current
 evaluation model.
 
-Their `policy_reference` values differ, so the Phase 1 proxy did not
-establish a shared comparison basis. Coordination would therefore
-require a separately established comparison basis or translation
-mechanism before this implementation could treat the judgments as
-comparable.
+The policy references differ, so the Phase 1 proxy reports a mismatch.
+The pair is admitted and routed to human review with a null
+classification. A formal determination requires an applicable
+BasisRule.
 
 ## 5. Three Endpoints
 
