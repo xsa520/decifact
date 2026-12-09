@@ -877,6 +877,15 @@ uvicorn app.main:app --port 8000
 There is no hosted Decifact API; all examples below call a server you
 run on your own computer.
 
+Run the test suite (no server needed):
+
+```bash
+python -m pytest -q
+```
+
+Expected result: `140 passed`. The real-browser Playground checks
+(`tests/browser`) do not run unless enabled, as shown below.
+
 ### Playground (local only)
 
 Open `docs/playground.html` in a browser while the API is running. The
@@ -895,7 +904,11 @@ pip install playwright
 DECIFACT_BROWSER_TESTS=1 python -m pytest tests/browser -q
 ```
 
-### Call the API
+### Call the API (`/verify-equivalence` field match)
+
+`/verify-equivalence` reads only four fields from each decision:
+`intent`, `target`, `parameters` and `policy_fields`. Policy
+information must be sent in `policy_fields`.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/verify-equivalence \
@@ -908,7 +921,9 @@ curl -X POST http://127.0.0.1:8000/verify-equivalence \
         "size": 100,
         "threshold": 0.8
       },
-      "policy_context": "policy-v1"
+      "policy_fields": {
+        "policy_version": "policy-v1"
+      }
     },
     "decision_b": {
       "intent": "approve_request",
@@ -917,54 +932,121 @@ curl -X POST http://127.0.0.1:8000/verify-equivalence \
         "size": 100,
         "threshold": 0.7
       },
-      "policy_context": "policy-v1"
+      "policy_fields": {
+        "policy_version": "policy-v1"
+      }
     }
   }'
 ```
 
-### Response — Non-Equivalent
+### Response — Field mismatch
+
+Actual response from a fresh checkout (first request ever handled):
 
 ```json
 {
   "equivalent": false,
   "invariant_identity_match": false,
-  "canonical_hash_a": "a3f9c2...",
-  "canonical_hash_b": "b7d1e4...",
+  "canonical_hash_a": "d9b87dc6d1a6cdf292fc0d8a10715b69203524153d46fe12d2b987d377c6cb88",
+  "canonical_hash_b": "6958c852b53a3ca193f46d0a1612e0df1358ba6405d968a7efc95ba6b3e52298",
   "invariant_boundary": {
     "a": {
       "intent": "approve_request",
       "target": "case-42",
-      "parameters": { "size": 100, "threshold": 0.8 },
-      "policy_context": "policy-v1"
+      "parameters": {
+        "size": 100,
+        "threshold": 0.8
+      },
+      "policy_fields": {
+        "policy_version": "policy-v1"
+      }
     },
     "b": {
       "intent": "approve_request",
       "target": "case-42",
-      "parameters": { "size": 100, "threshold": 0.7 },
-      "policy_context": "policy-v1"
+      "parameters": {
+        "size": 100,
+        "threshold": 0.7
+      },
+      "policy_fields": {
+        "policy_version": "policy-v1"
+      }
     }
   },
   "invariant_boundary_diff": [
     {
-      "path": "parameters.threshold",
+      "field": "parameters.threshold",
+      "classification": "invariant_boundary_mismatch",
+      "semantic_impact": "decision_identity_divergence",
       "a": 0.8,
       "b": 0.7
     }
   ],
-  "call_count": 1
+  "call_count": 1,
+  "replayable": true,
+  "replay_reference": null
 }
 ```
 
-### Response — Equivalent
+### Response — Field match
+
+The same request with `decision_b` identical to `decision_a`
+(the next request):
 
 ```json
 {
   "equivalent": true,
   "invariant_identity_match": true,
+  "canonical_hash_a": "d9b87dc6d1a6cdf292fc0d8a10715b69203524153d46fe12d2b987d377c6cb88",
+  "canonical_hash_b": "d9b87dc6d1a6cdf292fc0d8a10715b69203524153d46fe12d2b987d377c6cb88",
+  "invariant_boundary": {
+    "a": {
+      "intent": "approve_request",
+      "target": "case-42",
+      "parameters": {
+        "size": 100,
+        "threshold": 0.8
+      },
+      "policy_fields": {
+        "policy_version": "policy-v1"
+      }
+    },
+    "b": {
+      "intent": "approve_request",
+      "target": "case-42",
+      "parameters": {
+        "size": 100,
+        "threshold": 0.8
+      },
+      "policy_fields": {
+        "policy_version": "policy-v1"
+      }
+    }
+  },
   "invariant_boundary_diff": [],
-  "call_count": 2
+  "call_count": 2,
+  "replayable": true,
+  "replay_reference": null
 }
 ```
+
+`equivalent` reports a match of the four extracted fields only. It is
+not the `/compare` classification `EQUIVALENT` and not an authorization
+to act on either decision.
+
+> **Known limitation: other fields are ignored without an error.**
+> Fields other than the four above (for example `policy_context`) are
+> not read by the field match, and the request is not rejected. Two
+> decisions that differ only in such a field return
+> `"equivalent": true` with an empty `invariant_boundary_diff`, while
+> `canonical_hash_a` and `canonical_hash_b` (computed over the whole
+> submitted object) differ. This documentation change does not add
+> rejection of unknown fields.
+>
+> `call_count` is the number of lines in `app/logs/verify.log`, which
+> grows by one on every `/verify-equivalence` request and is kept across
+> server restarts, so your value will differ. `replayable` /
+> `replay_reference` are static markers: no replay is performed.
 
 ### Response — Human Review Required (Cross-Jurisdiction Example)
 
