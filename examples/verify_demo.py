@@ -48,7 +48,7 @@ def check_invariant_compliance(decision: dict, label: str) -> list[str]:
 
     if decision["undeclared_dependency"] and INVARIANTS["undeclared_dependency_prohibited"]:
         violations.append(
-            f"{label}: undeclared_dependency is True — prohibited under shared invariants"
+            f"{label}: undeclared_dependency is True - prohibited under shared invariants"
         )
 
     return violations
@@ -86,7 +86,7 @@ def run_demo(filepath: str | Path):
     b = data["decision_b"]
 
     print("=" * 60)
-    print("Decifact offline example — synthetic field diagnostics")
+    print("Decifact offline example - synthetic field diagnostics")
     print("No API request or governance determination.")
     print("=" * 60)
     print(f"System A: {a['system_id']} ({a['governance_regime']})")
@@ -103,19 +103,19 @@ def run_demo(filepath: str | Path):
     # Step 2: Compare governance fields
     divergences = compare_governance_fields(a, b)
 
-    print("─" * 60)
+    print("-" * 60)
     print("EXAMPLE THRESHOLD CHECKS")
-    print("─" * 60)
+    print("-" * 60)
     if all_violations:
         for v in all_violations:
-            print(f"  ✗  {v}")
+            print(f"  x  {v}")
     else:
         print("  No example threshold violations found.")
 
     print()
-    print("─" * 60)
+    print("-" * 60)
     print("GOVERNANCE FIELD DIVERGENCES")
-    print("─" * 60)
+    print("-" * 60)
     if divergences:
         for d in divergences:
             print(d)
