@@ -1,32 +1,21 @@
 #!/usr/bin/env python3
-"""
-Decifact Minimal Verifier Demo
--------------------------------
-Existence proof for the /compare endpoint.
+"""Inspect synthetic decision records with local example checks.
 
-This script demonstrates cross-system governance comparability inspection:
-two independently governed systems, same outcome, non-equivalent governance conditions.
+Usage from the repository root:
+    python3 examples/verify_demo.py examples/example-decisions.json
 
-Usage:
-    python3 verify_demo.py example-decisions.json
-
-Output:
-    Governance equivalence verdict + invariant mismatch report
+This offline example reports threshold violations and field differences.
+It makes no /compare request and produces no governance determination.
 """
 
 import json
 import sys
-import hashlib
-from datetime import datetime, timezone
+from pathlib import Path
 
 
-# ─── Invariant thresholds (shared reference conditions) ─────────────────────
-# These are the pre-agreed invariant assumptions that BOTH systems must satisfy
-# for their decisions to be considered governance-comparable.
-# Without pre-agreed invariants, comparison itself is not meaningful.
-
+# Illustrative thresholds used only by this offline example.
 INVARIANTS = {
-    "authority_freshness_max_seconds": 3600,   # authority must be < 1hr old
+    "authority_freshness_max_seconds": 3600,   # authority may be at most 1 hr old
     "evidence_chain_required": "RFC3161-anchored",  # tamper-evident chain required
     "rollback_viable_required": True,           # rollback must be possible
     "undeclared_dependency_prohibited": True,       # no hidden downstream commitments
@@ -89,15 +78,16 @@ def compare_governance_fields(a: dict, b: dict) -> list[str]:
     return divergences
 
 
-def run_compare(filepath: str):
-    with open(filepath) as f:
+def run_demo(filepath: str | Path):
+    with open(filepath, encoding="utf-8") as f:
         data = json.load(f)
 
     a = data["decision_a"]
     b = data["decision_b"]
 
     print("=" * 60)
-    print("DECIFACT /compare — Governance Comparability Inspection")
+    print("Decifact offline example — synthetic field diagnostics")
+    print("No API request or governance determination.")
     print("=" * 60)
     print(f"System A: {a['system_id']} ({a['governance_regime']})")
     print(f"System B: {b['system_id']} ({b['governance_regime']})")
@@ -113,17 +103,14 @@ def run_compare(filepath: str):
     # Step 2: Compare governance fields
     divergences = compare_governance_fields(a, b)
 
-    # Step 3: Verdict
-    equivalent = (len(all_violations) == 0 and len(divergences) == 0)
-
     print("─" * 60)
-    print("INVARIANT COMPLIANCE")
+    print("EXAMPLE THRESHOLD CHECKS")
     print("─" * 60)
     if all_violations:
         for v in all_violations:
             print(f"  ✗  {v}")
     else:
-        print("  ✓  Both systems satisfy shared invariants")
+        print("  No example threshold violations found.")
 
     print()
     print("─" * 60)
@@ -133,37 +120,9 @@ def run_compare(filepath: str):
         for d in divergences:
             print(d)
     else:
-        print("  ✓  No field divergences detected")
-
-    print()
-    print("─" * 60)
-    print("VERDICT")
-    print("─" * 60)
-    if equivalent:
-        print("  ✅  GOVERNANCE EQUIVALENT")
-        print("      Both decisions were produced under comparable governance conditions.")
-    else:
-        print("  ❌  NOT GOVERNANCE EQUIVALENT")
-        print()
-        print("      Identical outcome. Non-equivalent governance states.")
-        print()
-        print("      The decisions match at the output layer.")
-        print("      They do not match at the governance condition layer.")
-        print()
-        print("      This is the seam Decifact exposes:")
-        print("      receipts can match while decision equivalence does not.")
-
-    print()
-    print("=" * 60)
-    print("Decifact does not tell systems what to do.")
-    print("It exposes whether they were ever comparable enough")
-    print("for coordination to be meaningful.")
-    print("=" * 60)
-    print()
-    print("Guardian v0.2 — github.com/xsa520/guardian")
-    print("Decifact     — github.com/xsa520/decifact")
+        print("  No differences found in the inspected fields.")
 
 
 if __name__ == "__main__":
-    filepath = sys.argv[1] if len(sys.argv) > 1 else "example-decisions.json"
-    run_compare(filepath)
+    filepath = sys.argv[1] if len(sys.argv) > 1 else Path(__file__).with_name("example-decisions.json")
+    run_demo(filepath)

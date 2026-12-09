@@ -1093,8 +1093,10 @@ implementation but do not constitute external production
 certification or proof that all seven governance layers are
 operationalized.
 
-The current `/compare` classification uses a Phase 1
-`policy_reference` equality proxy for shared-reference detection.
+The current `/compare` endpoint checks admission and reports Phase 1
+proxy diagnostics for admitted submissions. The shipped rule table is
+empty, so admitted submissions return `comparability_classification: null`
+and `routing: HUMAN_REVIEW_REQUIRED`.
 Known implementation limitations are recorded in
 `docs/implementation-items.md`.
 
@@ -1109,13 +1111,16 @@ runtime-governance service.
 
 ## Explainer
 
-See: [docs/decifact-explainer.pdf](docs/decifact-explainer.pdf)
+For the current Phase 1 workflow and response fields, see the
+[Quickstart](docs/QUICKSTART.md).
 
 ---
 
 ## Examples
 
-Run the minimal comparability demo:
+Run the offline synthetic field diagnostics example. It reports sample
+threshold violations and field differences without calling `/compare`
+or issuing a governance determination.
 
     python3 examples/verify_demo.py examples/example-decisions.json
 
